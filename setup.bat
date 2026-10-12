@@ -1,21 +1,34 @@
 @echo off
-echo ==============================================
-echo Installing S.H.A.V.I.S. Dependencies (Windows)
-echo ==============================================
+chcp 65001 >nul
+set PYTHONUTF8=1
+set PYTHONIOENCODING=utf-8
+echo =======================================================
+echo     S.H.A.V.I.S. - Production Environment Setup
+echo =======================================================
 echo.
 
 IF NOT EXIST ".venv" (
-    echo Creating Virtual Environment...
+    echo [*] Creating virtual environment (.venv)...
     python -m venv .venv
+    if errorlevel 1 (
+        echo [ERROR] Failed to create virtual environment. Ensure Python 3.10+ is installed and on PATH.
+        pause
+        exit /b 1
+    )
 )
 
-echo Activating Virtual Environment...
+echo [*] Activating virtual environment...
 call .venv\Scripts\activate.bat
 
-echo Installing requirements...
-python -m pip install --upgrade pip
+echo [*] Upgrading pip and packaging utilities...
+python -m pip install --upgrade pip setuptools wheel --quiet
+
+echo [*] Installing production dependencies from requirements.txt...
 pip install -r requirements.txt
 
 echo.
-echo Setup Complete! You can now run start.bat
+echo =======================================================
+echo [SUCCESS] Environment setup complete!
+echo Launch SHAVIS at any time by double-clicking 'start.bat'
+echo =======================================================
 pause
