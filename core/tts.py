@@ -103,23 +103,35 @@ def _play_audio_bytes(audio_bytes: bytes) -> None:
 # ---------------------------------------------------------------------------
 
 class EdgeTTSEngine:
-    """Microsoft EdgeTTS – free, requires internet."""
+    """Microsoft EdgeTTS — free, studio quality bilingual neural voice."""
 
-    def __init__(self, voice: str = "en-US-GuyNeural"):
+    def __init__(self, voice: str = "hi-IN-MadhurNeural", rate: str = "+5%", pitch: str = "-1Hz"):
         self.voice = voice
+        self.rate  = rate
+        self.pitch = pitch
+
+    def _resolve_voice(self, text: str) -> str:
+        # Check if Hindi, Urdu, or common Hinglish words are present
+        has_indic = bool(re.search(r'[ऀ-ॿ؀-ۿ]', text))
+        hinglish_words = r'\b(aap|tum|kya|kyun|kaun|kab|kahan|kaise|hai|hain|ho|hoon|tha|the|main|mujhe|mera|sir|ji|theek|bataiye|batao|kariye|karo|achha|shukriya|hukum|bilkul|nahi|nahin|sun|kaam|chal|chalo)\b'
+        has_hinglish = bool(re.search(hinglish_words, text, re.I))
+        if has_indic or has_hinglish:
+            return "hi-IN-MadhurNeural"
+        return self.voice or "hi-IN-MadhurNeural"
 
     def speak(self, text: str) -> None:
         loop = asyncio.new_event_loop()
         try:
-            audio_bytes = loop.run_until_complete(self._synth(text))
+            chosen = self._resolve_voice(text)
+            audio_bytes = loop.run_until_complete(self._synth(text, chosen))
         finally:
             loop.close()
         if audio_bytes:
             _play_audio_bytes(audio_bytes)
 
-    async def _synth(self, text: str) -> bytes:
+    async def _synth(self, text: str, voice: str) -> bytes:
         import edge_tts
-        comm = edge_tts.Communicate(text, self.voice)
+        comm = edge_tts.Communicate(text, voice, rate=self.rate, pitch=self.pitch)
         buf  = bytearray()
         async for chunk in comm.stream():
             if chunk["type"] == "audio":
@@ -437,6 +449,8 @@ def create_tts_player(config: dict) -> TTSPlayer:
         voice_id = config.get("tts_voice", "pNInz6obpgDQGcFmaJgB")
         engine   = ElevenLabsTTSEngine(api_key=api_key, voice_id=voice_id)
     else:   # edgetts (default)
-        voice  = config.get("tts_voice", "en-US-GuyNeural")
-        engine = EdgeTTSEngine(voice=voice)
+        voice  = config.get("tts_voice", "hi-IN-MadhurNeural")
+        rate = config.get("tts_rate", "+5%")
+        pitch = config.get("tts_pitch", "-1Hz")
+        engine = EdgeTTSEngine(voice=voice, rate=rate, pitch=pitch)
     return TTSPlayer(engine)
