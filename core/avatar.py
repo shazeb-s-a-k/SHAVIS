@@ -66,10 +66,10 @@ _BROW_LIFT = 0.14
 # the closures the mouth visibly makes across a test paragraph, 5 of 21 to 10,
 # with no loss of opening on the vowels. Only the return to rest, once talking
 # has actually stopped, is leisurely.
-_TAU_OPEN = 0.022     # jaw dropping toward a vowel
-_TAU_SHUT = 0.012     # lips closing on a consonant, mid-word
-_TAU_REST = 0.055     # settling back to rest after speech ends
-_TAU_SHAPE = 0.018    # viseme openness following the schedule
+_TAU_OPEN = 0.014     # jaw dropping toward a vowel (snappy attack)
+_TAU_SHUT = 0.009     # lips closing on a consonant, mid-word (crisp closure)
+_TAU_REST = 0.035     # settling back to rest after speech ends
+_TAU_SHAPE = 0.014    # viseme openness following the schedule
 
 # Only the microphone path needs a level floor: it has one coarse RMS and no way
 # to tell speech from room tone. SHAVIS's own voice arrives as a per-20 ms
@@ -224,7 +224,7 @@ class HoloAvatar:
             # against a running estimate of this voice's own loud level rather
             # than a constant: it then reads the same whether the user has the
             # volume low or the model happens to be speaking softly.
-            self._v_peak = max(v_level, self._v_peak - dt * 0.55)
+            self._v_peak = max(v_level, self._v_peak - dt * 1.50)
             ref = max(0.18, self._v_peak)
             # The floor is a fraction of this voice's own loud level, not a
             # fixed number, so it means the same thing at any volume and in any
@@ -271,12 +271,16 @@ class HoloAvatar:
         # changes when SHAVIS starts or stops talking jumps the phase by
         # t * rate * delta, which after a minute of uptime is several radians
         # and visibly teleports the head the instant a sentence ends.
-        speed = (1.0 if not muted else 0.55) * (1.25 if live else 1.0)
+        # Responsive lively conversational motion
+        speed = (2.2 if not muted else 0.85) * (2.6 if live else 1.15)
         self._sway += dt * speed
         s = self._sway
-        self._yaw = 0.26 * math.sin(s * 0.31) + 0.09 * math.sin(s * 0.73 + 1.3)
-        self._pitch = (0.060 * math.sin(s * 0.23 + 0.7)
-                       + 0.024 * math.sin(s * 0.61))
+        self._yaw = 0.22 * math.sin(s * 0.85) + 0.11 * math.sin(s * 1.70 + 1.2)
+        self._pitch = (0.070 * math.sin(s * 0.70 + 0.6)
+                       + 0.035 * math.sin(s * 1.40))
+        if live:
+            # Lively conversational rhythmic head nod following speech
+            self._pitch += -0.050 * (self._mouth ** 0.85) * math.sin(t * 5.2)
 
         # Mouth. Which level is driving it matters more than any rate here.
         #
@@ -314,7 +318,7 @@ class HoloAvatar:
         # its own once the mouth closes, whereas gating it on `live` deleted the
         # whole offset in a single frame and snapped the head at sentence end.
         self._emph += (self._mouth - self._emph) * _rate(
-            dt, 0.055 if self._mouth > self._emph else 0.32)
+            dt, 0.040 if self._mouth > self._emph else 0.12)
         self._pitch -= self._emph * 0.028
         self._yaw += 0.018 * math.sin(t * 1.7) * self._emph
 

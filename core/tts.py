@@ -102,28 +102,152 @@ def _play_audio_bytes(audio_bytes: bytes) -> None:
 # Engines
 # ---------------------------------------------------------------------------
 
-class EdgeTTSEngine:
-    """Microsoft EdgeTTS — free, studio quality bilingual neural voice."""
+def num_to_english_words(n: int) -> str:
+    if n < 0:
+        return 'minus ' + num_to_english_words(abs(n))
+    units = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
+             'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen',
+             'seventeen', 'eighteen', 'nineteen']
+    tens = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']
+    if n < 20:
+        return units[n]
+    if n < 100:
+        rem = n % 10
+        return tens[n // 10] + (' ' + units[rem] if rem else '')
+    if n < 1000:
+        rem = n % 100
+        return units[n // 100] + ' hundred' + (' and ' + num_to_english_words(rem) if rem else '')
+    if n < 1000000:
+        rem = n % 1000
+        return num_to_english_words(n // 1000) + ' thousand' + (' ' + num_to_english_words(rem) if rem else '')
+    if n < 1000000000:
+        rem = n % 1000000
+        return num_to_english_words(n // 1000000) + ' million' + (' ' + num_to_english_words(rem) if rem else '')
+    return str(n)
 
-    def __init__(self, voice: str = "hi-IN-MadhurNeural", rate: str = "+5%", pitch: str = "-1Hz"):
+def convert_number_str(s: str) -> str:
+    try:
+        s = s.replace(',', '')
+        if '.' in s:
+            whole, dec = s.split('.', 1)
+            dec_words = ' '.join(num_to_english_words(int(d)) for d in dec)
+            return num_to_english_words(int(whole)) + ' point ' + dec_words
+        return num_to_english_words(int(s))
+    except Exception:
+        return s
+
+def normalize_text_for_speech(text: str) -> str:
+    if not text:
+        return ''
+    text = re.sub(r'```[\s\S]*?```', 'code block omitted', text)
+    text = re.sub(r'`([^`]+)`', r'\1', text)
+    text = re.sub(r'https?://\S+', 'link', text)
+    text = re.sub(r'[*#_~\[\]()<>|]', ' ', text)
+    
+    # Currency
+    text = re.sub(r'[\$]\s*(\d+(?:,\d+)*(?:\.\d+)?)', lambda m: f"{convert_number_str(m.group(1))} dollars", text)
+    text = re.sub(r'[₹]\s*(\d+(?:,\d+)*(?:\.\d+)?)', lambda m: f"{convert_number_str(m.group(1))} rupees", text)
+    text = re.sub(r'(\d+(?:\.\d+)?)\s*%', lambda m: f"{convert_number_str(m.group(1))} percent", text)
+    
+    # Time formats (e.g., 6:30 or 12:00)
+    def _time_repl(m):
+        h = int(m.group(1))
+        mins = int(m.group(2))
+        h_str = num_to_english_words(h)
+        if mins == 0:
+            return f"{h_str} o clock"
+        elif mins < 10:
+            return f"{h_str} oh {num_to_english_words(mins)}"
+        else:
+            return f"{h_str} {num_to_english_words(mins)}"
+    text = re.sub(r'\b(\d{1,2}):(\d{2})\b', _time_repl, text)
+    
+    # Ordinals
+    ordinals = {'1st': 'first', '2nd': 'second', '3rd': 'third', '4th': 'fourth', '5th': 'fifth', '6th': 'sixth',
+                '7th': 'seventh', '8th': 'eighth', '9th': 'ninth', '10th': 'tenth'}
+    for ord_str, word in ordinals.items():
+        text = re.sub(rf'\b{ord_str}\b', word, text, flags=re.I)
+    
+    # Decimals
+    def _float_repl(m):
+        return convert_number_str(m.group(0))
+    text = re.sub(r'\b\d+\.\d+\b', _float_repl, text)
+
+    # Standalone numbers
+    def _num_repl(m):
+        num_str = m.group(0).replace(',', '')
+        try:
+            val = int(num_str)
+            if len(num_str) <= 7:
+                return num_to_english_words(val)
+        except Exception:
+            pass
+        return m.group(0)
+    text = re.sub(r'\b\d+(?:,\d+)*\b', _num_repl, text)
+    
+    # Acronyms
+    text = re.sub(r'\bSHAVIS\b', 'Shavis', text, flags=re.I)
+    text = re.sub(r'\bWebGPU\b', 'Web G P U', text, flags=re.I)
+    text = re.sub(r'\bONNX\b', 'Onnx', text, flags=re.I)
+    text = re.sub(r'\bAPIs\b', 'A P Is', text)
+    text = re.sub(r'\bAPI\b', 'A P I', text)
+    text = re.sub(r'\bBTC\b', 'Bitcoin', text)
+    text = re.sub(r'\bETH\b', 'Ethereum', text)
+    text = re.sub(r'\bUSD\b', 'U S D', text)
+    text = re.sub(r'\bINR\b', 'Rupees', text)
+    
+    return re.sub(r'\s+', ' ', text).strip()
+
+def is_hindi_or_urdu_context(text: str) -> bool:
+    if re.search(r'[\u0900-\u097F\u0600-\u06FF]', text):
+        return True
+    
+    # Authentic Hinglish grammatical tokens (NEVER including 'sir' or 'ji')
+    indic_tokens = set(re.findall(
+        r'\b(aap|aapka|aapke|aapki|tum|tumhara|tumhari|kya|kyun|kyu|kaun|kab|kahan|kaha|kaise|kaisi|kaisa|'
+        r'hai|hain|ho|hoon|hun|tha|the|thi|hoga|hogi|honge|'
+        r'main|mujhe|mera|meri|mere|hum|humein|hamara|hamari|'
+        r'theek|thik|batayein|bataiye|batao|bata|kahiye|kaho|kar|karo|karein|karna|karunga|karungi|'
+        r'rahe|raha|rahi|achha|achhi|achhe|shukriya|dhanyawad|hukum|madad|intezaar|zaroor|bilkul|'
+        r'kuch|kuchh|koi|nahi|nahin|na|bhai|yaar|dost|sunayein|suno|suniye|sun|'
+        r'badiya|badhiya|kaam|seva|chahiye|chal|chalo|bana|banayein|diya|dekh|dekhiye|de|le|lo|lijiye|'
+        r'gaana|gana|gao|gaiye|aaj|kal|ab|abhi|baat|baatein|salam)\b',
+        text, re.IGNORECASE
+    ))
+    
+    english_tokens = set(re.findall(
+        r'\b(the|is|are|am|was|were|and|to|in|for|of|with|that|this|have|has|had|it|you|your|our|'
+        r'please|here|there|can|will|would|should|could|system|online|current|status|search|results|'
+        r'information|temperature|price|file|files|scheduled|weather|clock|time|today)\b',
+        text, re.IGNORECASE
+    ))
+    
+    if len(indic_tokens) >= 2 and len(indic_tokens) > len(english_tokens):
+        return True
+    elif len(indic_tokens) >= 1 and len(english_tokens) == 0:
+        return True
+    return False
+
+class EdgeTTSEngine:
+    """Microsoft EdgeTTS — Studio grade neural voice with zero phonetic glitches."""
+
+    def __init__(self, voice: str = "en-IN-PrabhatNeural", rate: str = "+5%", pitch: str = "-1Hz"):
         self.voice = voice
         self.rate  = rate
         self.pitch = pitch
 
     def _resolve_voice(self, text: str) -> str:
-        # Check if Hindi, Urdu, or common Hinglish words are present
-        has_indic = bool(re.search(r'[ऀ-ॿ؀-ۿ]', text))
-        hinglish_words = r'\b(aap|tum|kya|kyun|kaun|kab|kahan|kaise|hai|hain|ho|hoon|tha|the|main|mujhe|mera|sir|ji|theek|bataiye|batao|kariye|karo|achha|shukriya|hukum|bilkul|nahi|nahin|sun|kaam|chal|chalo)\b'
-        has_hinglish = bool(re.search(hinglish_words, text, re.I))
-        if has_indic or has_hinglish:
+        if is_hindi_or_urdu_context(text):
             return "hi-IN-MadhurNeural"
-        return self.voice or "hi-IN-MadhurNeural"
+        # English: use Indian English Prabhat or UK/US if configured
+        return self.voice or "en-IN-PrabhatNeural"
 
     def speak(self, text: str) -> None:
         loop = asyncio.new_event_loop()
         try:
-            chosen = self._resolve_voice(text)
-            audio_bytes = loop.run_until_complete(self._synth(text, chosen))
+            clean_text = normalize_text_for_speech(text)
+            chosen_voice = self._resolve_voice(text)
+            audio_bytes = loop.run_until_complete(self._synth(clean_text, chosen_voice))
         finally:
             loop.close()
         if audio_bytes:
@@ -441,15 +565,15 @@ class TTSPlayer:
 def create_tts_player(config: dict) -> TTSPlayer:
     engine_name = config.get("tts_engine", "edgetts").lower()
     if engine_name == "kokoro":
-        voice  = config.get("tts_voice", "af_heart")
+        voice  = config.get("tts_voice", "en-IN-PrabhatNeural")
         speed  = float(config.get("tts_speed", 1.0))
         engine = KokoroTTSEngine(voice=voice, speed=speed)
     elif engine_name == "elevenlabs":
         api_key  = config.get("elevenlabs_api_key", "")
-        voice_id = config.get("tts_voice", "pNInz6obpgDQGcFmaJgB")
+        voice_id = config.get("tts_voice", "en-IN-PrabhatNeural")
         engine   = ElevenLabsTTSEngine(api_key=api_key, voice_id=voice_id)
     else:   # edgetts (default)
-        voice  = config.get("tts_voice", "hi-IN-MadhurNeural")
+        voice  = config.get("tts_voice", "en-IN-PrabhatNeural")
         rate = config.get("tts_rate", "+5%")
         pitch = config.get("tts_pitch", "-1Hz")
         engine = EdgeTTSEngine(voice=voice, rate=rate, pitch=pitch)
