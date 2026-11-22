@@ -54,16 +54,13 @@ SHAVIS includes a sleek holographic marketing website and dashboard in the `webs
 
 ---
 
-## 4. Standalone Windows Executable (.exe) Packaging
+## 4. Standalone Windows Executable (.exe) & GitHub Releases
 
-To distribute SHAVIS to users who do not have Python installed:
+For end-users who do not want to install Python, SHAVIS is distributed as a standalone Windows app:
 
-1. Double-click `build_exe.bat` (or run `python build_exe.py`).
-2. PyInstaller builds an optimized distribution into:
-   ```
-   dist/SHAVIS/SHAVIS.exe
-   ```
-3. Copy the entire `dist/SHAVIS` folder or zip it into `SHAVIS-Windows-x64.zip` for instant distribution.
+1. **Pre-built Release**: Download `SHAVIS-Windows-x64.zip` or `SHAVIS.exe` directly from the [GitHub Releases](https://github.com/shazeb-s-a-k/SHAVIS/releases) page.
+2. **Instant 1-Click Launch**: Double-click `SHAVIS.exe` directly in the root folder to start immediately.
+3. No environment configuration or deep directory searching required!
 
 ---
 
@@ -79,18 +76,18 @@ SHAVIS natively supports both cloud intelligence (Gemini Live) and offline local
 
 ```
 SHAVIS/
-??? actions/          # System automation, shell commands, hotkeys, process monitoring
-??? config/           # App configuration, profiles, system settings
-??? core/             # AI core, audio capture, Gemini Live streaming, speech synthesis
-??? dashboard/        # HUD widgets, telemetry graphs, diagnostic panels
-??? memory/           # Persistent conversational memory, facts vector store
-??? models/           # Local models, vision weights, face meshes
-??? plugins/          # Extensible plugin system (Whiteboard, Scanner, Web search)
-??? website/          # Vercel deployment web companion
-??? main.py           # Application entry point and orchestrator
-??? ui.py             # Holographic HUD canvas, PyQt6 multi-threaded UI
-??? setup.bat         # Automated environment provisioner
-??? start.bat         # One-click runtime launcher
-??? deploy_push.bat   # One-click Git push utility
-??? build_exe.py      # Standalone PyInstaller builder
+├── actions/          # System automation, shell commands, hotkeys, process monitoring
+├── config/           # App configuration, profiles, system settings
+├── core/             # AI core, audio capture, Gemini Live streaming, speech synthesis
+├── dashboard/        # HUD widgets, telemetry graphs, diagnostic panels
+├── memory/           # Persistent conversational memory, facts vector store
+├── models/           # Local models, vision weights, face meshes
+├── plugins/          # Extensible plugin system (19 advanced plugins)
+├── website/          # Vercel deployment web companion
+├── main.py           # Application entry point and orchestrator
+├── ui.py             # Holographic HUD canvas, PyQt6 multi-threaded UI
+├── SHAVIS.exe        # 1-Click standalone desktop executable
+├── setup.bat         # Automated environment provisioner
+├── start.bat         # One-click runtime launcher
+└── deploy_push.bat   # One-click Git push utility
 ```
