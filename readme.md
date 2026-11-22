@@ -270,6 +270,35 @@ It is held in memory only, deliberately: writing it to disk would make a fresh l
 | **LIV** | Holographic avatar · viseme lip-sync · facial acting · face-as-status · push-to-talk · self-echo guard · runtime self-knowledge & limits |
 | *shared* | The last five above also shipped to LIII, LIV and LV at the same time — moving up a SHAVIS never loses them |
 | **LV+** | Interrupt by voice · conversation history · plugin files: email · quiz mode · calendar · home assistant · 3D-printer |
+| **BETA** | ⚡ Spotlight Command Palette (`Ctrl+K`) · 🎨 5-Theme Cyberpunk Engine (`Ctrl+T`) · 19 Advanced Plugins · Quick Tools Dock · Quick Action Prompt Chips |
+
+---
+
+## 🧩 Shavis Beta Advanced Plugin Suite (19 Plugins)
+
+SHAVIS Beta features an auto-discovering, modular plugin architecture in `plugins/`:
+
+| Plugin | Trigger Examples | Description |
+| :--- | :--- | :--- |
+| 🚀 **System Optimizer** | *"Optimize PC"*, *"Flush DNS"*, *"Boost RAM"* | Trims standby memory, flushes DNS cache, and purges temporary files safely. |
+| 📋 **Smart Clipboard** | *"Show clipboard"*, *"Format as JSON"*, *"Clipboard history"* | History management, text formatting, and standalone floating Cyberpunk clipboard HUD. |
+| ⏱ **Neural Focus** | *"Start focus mode"*, *"Pomodoro 25m"*, *"Focus time left"* | Distraction-free sprint timer with floating glowing HUD countdown widget. |
+| 📝 **Smart Notes** | *"Take a note"*, *"Read my notes"*, *"Search notes"* | Voice/text scratchpad with categorization, keyword search, and dedicated Cyber Deck UI. |
+| 🎨 **Whiteboard** | *"Open whiteboard"*, *"Sketch this idea"* | Interactive drawing and diagramming canvas with image export. |
+| 🧠 **Smart Learning** | *"Open learning dashboard"*, *"Flashcards"* | Spaced repetition active recall system with PDF/notes ingestion. |
+| 📡 **Network Radar** | *"Check ping"*, *"What is my IP"*, *"Scan listening ports"* | Latency test, local & public IP detection, and active listening port scanner. |
+| 💰 **Crypto & Forex** | *"Bitcoin price"*, *"How much is Solana"*, *"Convert USD to EUR"* | Real-time cryptocurrency market tracker and currency exchange telemetry. |
+| 📊 **Hardware Specs** | *"System specs"*, *"Hardware diagnostic report"* | Full telemetry audit: CPU model/cores, RAM usage, GPU, disks, and OS build. |
+| 📱 **QR Generator** | *"Generate QR code"*, *"Make WiFi QR"* | Encodes links, text, or Wi-Fi keys into high-contrast QR codes with instant viewer. |
+| 🔍 **Vision OCR** | *"Read my screen"*, *"Extract screen text"* | Native Windows OCR screen scraper that copies visible text tokens directly to clipboard. |
+| 💻 **Code Runner** | *"Run python code"*, *"Calculate math"* | Isolated Python execution sandbox for quick scripts, calculations, and data transforms. |
+| ⚡ **Quick Automation**| *"Enable dev mode"*, *"Clean my desktop"*, *"Gaming mode"* | One-click workflow routines (launches IDE, archives desktop clutter, optimizes profiles). |
+| 🌐 **Time Warp** | *"Time in Tokyo"*, *"What time in New York"*, *"World clock"* | Global time zone converter, world clocks, and time difference calculator. |
+| 📄 **Document Review** | *"Review this contract"*, *"Explain policy"* | Summarizes agreements and legal policies in plain, structured English. |
+| ❓ **Quiz Mode** | *"Quiz me on Python"*, *"Test my history knowledge"* | Interactive multiple-choice quizzes with live scoring. |
+| 💬 **Chat Takeover** | *"Help me reply"*, *"Draft message"* | Context-aware messaging drafts and chat assistance. |
+| ✈️ **Telegram Remote**| *"Connect telegram"*, *"Telegram remote"* | Secure mobile control bridge over encrypted Telegram bot. |
+| 🧩 **Custom Template** | Drop new `.py` into `plugins/` | Single-file drop-in plugin template for infinite user extensibility. |
 
 ---
 

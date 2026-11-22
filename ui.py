@@ -70,7 +70,7 @@ APP_PROTOCOL = APP_VERSION.split()[-1]
 
 _DEFAULT_W, _DEFAULT_H = 980, 700
 _MIN_W,     _MIN_H     = 820, 580
-_LEFT_W  = 158
+_LEFT_W  = 168
 _RIGHT_W = 340
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
@@ -903,7 +903,8 @@ class HudCanvas(QWidget):
                 self.avatar_view.setGeometry(max(30, int(cx - _w/2)), int(_band_t), int(_w), int(_band_h))
                 win = self.window()
                 overlays = ['_customize_overlay', '_remote_overlay', '_audio_overlay', '_memory_overlay', 
-                            '_confirm_overlay', '_plugin_manager_overlay', '_plugin_settings_overlay', '_extra_settings']
+                            '_confirm_overlay', '_plugin_manager_overlay', '_plugin_settings_overlay', '_extra_settings',
+                            '_command_palette_overlay']
                 any_open = False
                 for o_name in overlays:
                     ov = getattr(win, o_name, None)
@@ -2050,6 +2051,139 @@ class ExtraSettingsOverlay(QWidget):
         btn_row.addWidget(self.close_btn)
         btn_row.addWidget(self.save_btn)
         lay.addLayout(btn_row)
+
+
+class CommandPaletteOverlay(QWidget):
+    """Futuristic spotlight Command Palette & Quick Launcher (Ctrl+K)."""
+
+    _OW = 560
+
+    def __init__(self, actions: list[dict], parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setFixedWidth(self._OW)
+        self.setStyleSheet(f"""
+            CommandPaletteOverlay {{
+                background: rgba(1, 10, 18, 248);
+                border: 2px solid {C.PRI};
+                border-radius: 8px;
+            }}
+            QLineEdit {{
+                background: #00121f;
+                color: {C.WHITE};
+                border: 1px solid {C.PRI_DIM};
+                border-radius: 4px;
+                padding: 8px 12px;
+                font-family: 'Courier New', monospace;
+                font-size: 13px;
+                font-weight: bold;
+            }}
+            QLineEdit:focus {{
+                border: 1px solid {C.PRI};
+                background: #001829;
+            }}
+            QListWidget {{
+                background: transparent;
+                border: 1px solid {C.BORDER};
+                border-radius: 4px;
+                outline: none;
+            }}
+            QListWidget::item {{
+                padding: 8px 10px;
+                color: {C.TEXT_MED};
+                border-bottom: 1px solid #062233;
+                border-radius: 3px;
+            }}
+            QListWidget::item:hover {{
+                background: #002238;
+                color: {C.WHITE};
+            }}
+            QListWidget::item:selected {{
+                background: #003354;
+                color: {C.PRI};
+                border: 1px solid {C.PRI};
+            }}
+        """)
+
+        self._all_actions = actions
+        self._filtered_actions = list(actions)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(10)
+
+        top_row = QHBoxLayout()
+        hdr = QLabel("⚡ COMMAND PALETTE & QUICK LAUNCHER")
+        hdr.setFont(QFont("Courier New", 10, QFont.Weight.Bold))
+        hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        top_row.addWidget(hdr)
+
+        esc_hint = QLabel("[ESC TO CLOSE]")
+        esc_hint.setFont(QFont("Courier New", 7))
+        esc_hint.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        top_row.addWidget(esc_hint, alignment=Qt.AlignmentFlag.AlignRight)
+        lay.addLayout(top_row)
+
+        self._search_input = QLineEdit()
+        self._search_input.setPlaceholderText("Type a command, tool, or theme... (e.g. 'focus', 'clean', 'theme', 'notes')")
+        self._search_input.textChanged.connect(self._on_search)
+        lay.addWidget(self._search_input)
+
+        self._list = QListWidget()
+        self._list.setFixedHeight(260)
+        self._list.itemDoubleClicked.connect(self._on_item_activated)
+        lay.addWidget(self._list)
+
+        self._render_items(self._filtered_actions)
+        self._search_input.setFocus()
+
+    def _render_items(self, items):
+        self._list.clear()
+        for it in items:
+            title = it.get("title", "")
+            desc = it.get("desc", "")
+            item_txt = f"{title:<30} │ {desc}"
+            l_item = QListWidgetItem(item_txt)
+            l_item.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+            l_item.setData(Qt.ItemDataRole.UserRole, it)
+            self._list.addItem(l_item)
+        if self._list.count() > 0:
+            self._list.setCurrentRow(0)
+
+    def _on_search(self, query):
+        q = query.strip().lower()
+        if not q:
+            self._filtered_actions = list(self._all_actions)
+        else:
+            self._filtered_actions = [
+                a for a in self._all_actions
+                if q in a.get("title", "").lower() or q in a.get("desc", "").lower() or q in a.get("cat", "").lower()
+            ]
+        self._render_items(self._filtered_actions)
+
+    def _on_item_activated(self, item):
+        data = item.data(Qt.ItemDataRole.UserRole)
+        if data and "callback" in data and callable(data["callback"]):
+            self.hide()
+            data["callback"]()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape:
+            self.hide()
+        elif event.key() == Qt.Key.Key_Down:
+            cur = self._list.currentRow()
+            if cur < self._list.count() - 1:
+                self._list.setCurrentRow(cur + 1)
+        elif event.key() == Qt.Key.Key_Up:
+            cur = self._list.currentRow()
+            if cur > 0:
+                self._list.setCurrentRow(cur - 1)
+        elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            cur_item = self._list.currentItem()
+            if cur_item:
+                self._on_item_activated(cur_item)
+        else:
+            super().keyPressEvent(event)
 
 
 class PluginManagerOverlay(QWidget):
@@ -3328,6 +3462,7 @@ class MainWindow(QMainWindow):
         self._clipboard_panel.action_requested.connect(self._on_clipboard_action)
         QApplication.clipboard().dataChanged.connect(self._on_clipboard_changed)
         self._overlay: SetupOverlay | None = None
+        self._command_palette_overlay: CommandPaletteOverlay | None = None
         self._ready = self._check_config()
         if not self._ready:
             self._show_setup()
@@ -3337,6 +3472,10 @@ class MainWindow(QMainWindow):
         sc_full.activated.connect(self._toggle_fullscreen)
         sc_intr = QShortcut(QKeySequence("Escape"), self)
         sc_intr.activated.connect(self._do_interrupt)
+        sc_cmd = QShortcut(QKeySequence("Ctrl+K"), self)
+        sc_cmd.activated.connect(self._open_command_palette)
+        sc_theme = QShortcut(QKeySequence("Ctrl+T"), self)
+        sc_theme.activated.connect(self._cycle_theme)
     def _show_camera_frame(self, img_bytes: bytes):
         """Slot — display camera preview overlay (main thread)."""
         self._cam_preview.show_frame(img_bytes)
@@ -3762,6 +3901,13 @@ class MainWindow(QMainWindow):
         # Clipboard panel — bottom-center
         if hasattr(self, '_clipboard_panel') and self._clipboard_panel.isVisible():
             self._position_clipboard_panel()
+        if hasattr(self, '_command_palette_overlay') and self._command_palette_overlay and self._command_palette_overlay.isVisible():
+            ow, oh = self._command_palette_overlay.width(), self._command_palette_overlay.height()
+            self._command_palette_overlay.setGeometry(
+                (cw.width()  - ow) // 2,
+                (cw.height() - oh) // 2,
+                ow, oh,
+            )
         # Quick drawer — reposition if open
         if hasattr(self, '_quick_drawer') and self._quick_drawer.isVisible():
             self._position_quick_drawer()
@@ -3837,6 +3983,42 @@ class MainWindow(QMainWindow):
         self._drawer_btn.setCheckable(True)
         self._drawer_btn.clicked.connect(self._toggle_drawer)
         lay.addWidget(self._drawer_btn)
+        lay.addSpacing(6)
+
+        self._cmd_pal_btn = QPushButton("⚡ ⌘K")
+        self._cmd_pal_btn.setFixedSize(50, 26)
+        self._cmd_pal_btn.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        self._cmd_pal_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._cmd_pal_btn.setToolTip("Command Palette & Quick Launcher [Ctrl+K]")
+        self._cmd_pal_btn.setStyleSheet(f"""
+            QPushButton {{
+                background: {C.PANEL2}; color: {C.PRI};
+                border: 1px solid {C.PRI_DIM}; border-radius: 4px;
+            }}
+            QPushButton:hover {{
+                background: {C.PRI_GHO}; color: {C.WHITE}; border-color: {C.PRI};
+            }}
+        """)
+        self._cmd_pal_btn.clicked.connect(self._open_command_palette)
+        lay.addWidget(self._cmd_pal_btn)
+        lay.addSpacing(4)
+
+        self._theme_btn = QPushButton("🎨")
+        self._theme_btn.setFixedSize(26, 26)
+        self._theme_btn.setFont(QFont("Courier New", 10))
+        self._theme_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._theme_btn.setToolTip("Cycle Futuristic HUD Theme Palette [Ctrl+T]")
+        self._theme_btn.setStyleSheet(f"""
+            QPushButton {{
+                background: transparent; color: {C.ACC2};
+                border: 1px solid {C.BORDER}; border-radius: 4px;
+            }}
+            QPushButton:hover {{
+                background: {C.PANEL2}; border-color: {C.ACC2};
+            }}
+        """)
+        self._theme_btn.clicked.connect(self._cycle_theme)
+        lay.addWidget(self._theme_btn)
         lay.addStretch()
         mid = QVBoxLayout(); mid.setSpacing(1)
         _disp = self._assistant_name.upper()
@@ -3914,29 +4096,43 @@ class MainWindow(QMainWindow):
         os_lbl.setStyleSheet(f"color: {C.ACC2}; background: transparent; border: none;")
         ip_lay.addWidget(os_lbl)
         lay.addWidget(info_panel)
-        lay.addSpacing(4)
-        
-        self._smart_ui_btn = QPushButton("🧠 SMART LEARNING UI")
-        self._smart_ui_btn.setFixedHeight(28)
-        self._smart_ui_btn.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
-        self._smart_ui_btn.setToolTip("Open Smart Learning & Flashcard System")
-        self._smart_ui_btn.setStyleSheet(
-            f"QPushButton {{ background: {C.PANEL2}; color: {C.TEXT_MED}; "
-            f"border: 1px solid {C.BORDER}; border-radius: 4px; padding: 2px 2px; }}"
-            f"QPushButton:hover {{ background: {C.PANEL}; color: {C.PRI}; border-color: {C.PRI}; }}"
-            f"QPushButton:pressed {{ background: {C.PRI_GHO}; color: {C.PRI}; }}"
-        )
-        self._smart_ui_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        
-        def _launch_smart_ui():
-            import subprocess, sys
-            from pathlib import Path
-            ui_script = Path(__file__).resolve().parent / "plugins" / "_effective_learning_ui.py"
-            subprocess.Popen([sys.executable, str(ui_script)], creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
-            
-        self._smart_ui_btn.clicked.connect(_launch_smart_ui)
-        lay.addWidget(self._smart_ui_btn)
-        # Extra settings button removed from here and moved to CustomizeOverlay
+        lay.addSpacing(3)
+        tools_hdr = QLabel("◈ QUICK APPS & TOOLS")
+        tools_hdr.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        tools_hdr.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent; "
+                                f"border-bottom: 1px solid {C.BORDER}; padding-bottom: 2px;")
+        lay.addWidget(tools_hdr)
+
+        def _make_tool_btn(title, tip, cb):
+            btn = QPushButton(title)
+            btn.setFixedHeight(24)
+            btn.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+            btn.setToolTip(tip)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setStyleSheet(f"""
+                QPushButton {{
+                    background: {C.PANEL2}; color: {C.TEXT_MED};
+                    border: 1px solid {C.BORDER}; border-radius: 3px;
+                    padding: 0 4px; text-align: left;
+                }}
+                QPushButton:hover {{
+                    background: {C.PANEL}; color: {C.PRI}; border-color: {C.PRI};
+                }}
+                QPushButton:pressed {{
+                    background: {C.PRI_GHO}; color: {C.PRI};
+                }}
+            """)
+            btn.clicked.connect(cb)
+            return btn
+
+        lay.addWidget(_make_tool_btn("🧠 SMART LEARNING", "Open Flashcards & Learning UI", self._launch_smart_ui))
+        lay.addWidget(_make_tool_btn("📋 SMART CLIPBOARD", "Open Floating Clipboard HUD", self._launch_clipboard_ui))
+        lay.addWidget(_make_tool_btn("⏱ FOCUS TIMER", "Launch Pomodoro Sprint HUD", self._launch_focus_ui))
+        lay.addWidget(_make_tool_btn("📝 NOTES DECK", "Open Cyber Knowledge Notepad", self._launch_notes_ui))
+        lay.addWidget(_make_tool_btn("🎨 WHITEBOARD", "Open Holographic Whiteboard", self._launch_whiteboard_ui))
+        lay.addWidget(_make_tool_btn("🚀 OPTIMIZE PC", "Flush DNS & Trim Memory", lambda: self._execute_plugin_by_name("system_optimizer", {"action": "boost"})))
+        lay.addWidget(_make_tool_btn("📡 NETWORK RADAR", "Check Ping, IP & Open Ports", lambda: self._execute_plugin_by_name("network_radar", {"action": "full"})))
+        lay.addWidget(_make_tool_btn("🧩 ALL PLUGINS (19)", "Manage All Installed Plugins", self._open_plugin_manager))
 
         
         lay.addStretch()
@@ -3985,6 +4181,39 @@ class MainWindow(QMainWindow):
         sep2.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
         lay.addWidget(sep2)
         lay.addWidget(_sec("COMMAND INPUT"))
+
+        # Quick Action Prompt Chips
+        chips_box = QWidget()
+        chips_box.setStyleSheet("background: transparent;")
+        chips_lay = QHBoxLayout(chips_box)
+        chips_lay.setContentsMargins(0, 0, 0, 2)
+        chips_lay.setSpacing(3)
+
+        def _make_chip(txt, prompt):
+            chip = QPushButton(txt)
+            chip.setFixedHeight(21)
+            chip.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+            chip.setCursor(Qt.CursorShape.PointingHandCursor)
+            chip.setStyleSheet(f"""
+                QPushButton {{
+                    background: #01121c; color: {C.TEXT_MED};
+                    border: 1px solid {C.BORDER}; border-radius: 3px; padding: 0 4px;
+                }}
+                QPushButton:hover {{
+                    background: {C.PANEL}; color: {C.PRI}; border-color: {C.PRI};
+                }}
+            """)
+            chip.clicked.connect(lambda: self._quick_prompt(prompt))
+            return chip
+
+        chips_lay.addWidget(_make_chip("🚀 Boost", "Optimize PC"))
+        chips_lay.addWidget(_make_chip("⏱ Focus", "Start focus mode"))
+        chips_lay.addWidget(_make_chip("📡 Ping", "Check ping"))
+        chips_lay.addWidget(_make_chip("📝 Note", "Take a note"))
+        chips_lay.addWidget(_make_chip("💰 BTC", "What is bitcoin price"))
+        chips_lay.addWidget(_make_chip("🧩 Apps", "show_plugins"))
+        lay.addWidget(chips_box)
+
         lay.addLayout(self._build_input_row())
         self._interrupt_btn = QPushButton("✋  INTERRUPT  [ESC]")
         self._interrupt_btn.setFixedHeight(34)
@@ -4621,9 +4850,9 @@ class MainWindow(QMainWindow):
             l = QLabel(txt); l.setFont(QFont("Courier New", 7))
             l.setStyleSheet(f"color: {color}; background: transparent;")
             return l
-        lay.addWidget(_fl("[F4] Mute  ·  [F11] Fullscreen"))
+        lay.addWidget(_fl("[Ctrl+K] Command Palette  ·  [Ctrl+T] Theme  ·  [F4] Mute  ·  [F11] Fullscreen  ·  [ESC] Interrupt"))
         lay.addStretch()
-        lay.addWidget(_fl("Made by Shazeb Anwar Khan", C.PRI_DIM))
+        lay.addWidget(_fl("SHAVIS BETA  ·  Made by Shazeb Anwar Khan", C.PRI_DIM))
         return w
     def _on_file_selected(self, path: str):
         self._current_file = path
@@ -5153,6 +5382,212 @@ class MainWindow(QMainWindow):
         ov.show()
         ov.raise_()
         self._plugin_settings_overlay = ov   # keep a reference so it isn't GC'd
+
+    # ── Command Palette, Themes, and Quick Launcher Hub ──────────────────────────
+    _THEMES = [
+        ("CYBER CYAN", "#00d4ff"),
+        ("ARC REACTOR GOLD", "#ffaa00"),
+        ("MATRIX EMERALD", "#00ff88"),
+        ("CRIMSON PROTOCOL", "#ff3355"),
+        ("QUANTUM VIOLET", "#b366ff"),
+    ]
+
+    def _cycle_theme(self):
+        cur_pri = getattr(C, "PRI", "#00d4ff").lower()
+        next_theme = self._THEMES[0]
+        for idx, (name, col) in enumerate(self._THEMES):
+            if col.lower() == cur_pri:
+                next_theme = self._THEMES[(idx + 1) % len(self._THEMES)]
+                break
+        self._apply_theme_color(next_theme[1], next_theme[0])
+
+    def _apply_theme_color(self, hex_color: str, name: str = ""):
+        apply_ui_accent(hex_color)
+        if hasattr(self, '_hud') and self._hud:
+            self._hud._grid_cache = None   # Force grid recolor
+            self._hud.update()
+        if hasattr(self, '_title_lbl') and self._title_lbl:
+            self._title_lbl.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        if hasattr(self, '_clock_lbl') and self._clock_lbl:
+            self._clock_lbl.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        if hasattr(self, '_log') and self._log:
+            self._log.append_log(f"THEME: Palette updated to {name or hex_color.upper()}")
+        self.update()
+
+    def _open_command_palette(self):
+        cw = self.centralWidget()
+        if hasattr(self, '_command_palette_overlay') and self._command_palette_overlay and self._command_palette_overlay.isVisible():
+            self._command_palette_overlay.hide()
+            return
+
+        actions = self._build_palette_actions()
+        ov = CommandPaletteOverlay(actions, parent=cw)
+        ov.adjustSize()
+        ov.setGeometry(
+            (cw.width()  - ov.width())  // 2,
+            (cw.height() - ov.height()) // 2,
+            ov.width(), ov.height(),
+        )
+        ov.show()
+        ov.raise_()
+        self._command_palette_overlay = ov
+
+    def _build_palette_actions(self) -> list[dict]:
+        actions = []
+        
+        # Tools & Apps
+        actions.append({
+            "title": "🧠 Smart Learning Dashboard",
+            "desc": "Open interactive flashcard and active recall system",
+            "cat": "APP",
+            "callback": self._launch_smart_ui,
+        })
+        actions.append({
+            "title": "📋 Smart Clipboard HUD",
+            "desc": "Open floating clipboard history & formatting manager",
+            "cat": "APP",
+            "callback": self._launch_clipboard_ui,
+        })
+        actions.append({
+            "title": "⏱ Neural Focus Mode",
+            "desc": "Launch Pomodoro distraction-free sprint timer",
+            "cat": "APP",
+            "callback": self._launch_focus_ui,
+        })
+        actions.append({
+            "title": "📝 Smart Notes Deck",
+            "desc": "Open Cyberpunk notes scratchpad & knowledge base",
+            "cat": "APP",
+            "callback": self._launch_notes_ui,
+        })
+        actions.append({
+            "title": "🎨 Interactive Whiteboard",
+            "desc": "Open holographic sketch & drawing board",
+            "cat": "APP",
+            "callback": self._launch_whiteboard_ui,
+        })
+        actions.append({
+            "title": "🚀 Quantum System Boost",
+            "desc": "Optimize RAM, clean cache, and flush DNS resolver",
+            "cat": "SYSTEM",
+            "callback": lambda: self._execute_plugin_by_name("system_optimizer", {"action": "boost"}),
+        })
+        actions.append({
+            "title": "📡 Network Radar",
+            "desc": "Test ping latency, check IP, and audit open ports",
+            "cat": "SYSTEM",
+            "callback": lambda: self._execute_plugin_by_name("network_radar", {"action": "full"}),
+        })
+        actions.append({
+            "title": "💰 Crypto & Forex Watcher",
+            "desc": "Check live Bitcoin, Ethereum, and currency rates",
+            "cat": "FINANCE",
+            "callback": lambda: self._execute_plugin_by_name("crypto_market", {"symbol": "btc"}),
+        })
+        actions.append({
+            "title": "📊 Hardware Spec Diagnostic",
+            "desc": "Audit CPU, GPU, RAM, Disks, and OS telemetry",
+            "cat": "SYSTEM",
+            "callback": lambda: self._execute_plugin_by_name("system_snapshot", {"detailed": True}),
+        })
+        actions.append({
+            "title": "🔍 Vision Screen OCR",
+            "desc": "Extract visible text from screen to clipboard",
+            "cat": "AI",
+            "callback": lambda: self._execute_plugin_by_name("vision_ocr", {}),
+        })
+        actions.append({
+            "title": "⚡ Quick Automation: Dev Mode",
+            "desc": "Launch VS Code and initialize developer workspace",
+            "cat": "MACRO",
+            "callback": lambda: self._execute_plugin_by_name("quick_automation", {"routine": "dev_mode"}),
+        })
+        actions.append({
+            "title": "⚡ Quick Automation: Clean Desktop",
+            "desc": "Organize loose desktop files into dated archive",
+            "cat": "MACRO",
+            "callback": lambda: self._execute_plugin_by_name("quick_automation", {"routine": "clean_desktop"}),
+        })
+
+        # Themes
+        for theme_name, hex_code in self._THEMES:
+            actions.append({
+                "title": f"🎨 Theme: {theme_name}",
+                "desc": f"Switch UI accent palette to {theme_name} ({hex_code})",
+                "cat": "THEME",
+                "callback": lambda c=hex_code, n=theme_name: self._apply_theme_color(c, n),
+            })
+
+        # Global Controls
+        actions.append({
+            "title": "🎙 Toggle Microphone Active / Mute",
+            "desc": "Mute or unmute speech recognition input [F4]",
+            "cat": "CONTROL",
+            "callback": self._toggle_mute,
+        })
+        actions.append({
+            "title": "⛶ Toggle Fullscreen Mode",
+            "desc": "Toggle fullscreen HUD display [F11]",
+            "cat": "CONTROL",
+            "callback": self._toggle_fullscreen,
+        })
+        actions.append({
+            "title": "🧩 Open Plugin Manager (All 19 Plugins)",
+            "desc": "Enable or disable installed SHAVIS plugins",
+            "cat": "SETTINGS",
+            "callback": self._open_plugin_manager,
+        })
+        actions.append({
+            "title": "⚙ Open Assistant Settings",
+            "desc": "Customize wake word, avatar style, and voice",
+            "cat": "SETTINGS",
+            "callback": self._open_customize,
+        })
+
+        return actions
+
+    def _execute_plugin_by_name(self, name: str, params: dict):
+        cmd_text = f"Run {name}"
+        if name == "system_optimizer": cmd_text = "Optimize PC"
+        elif name == "network_radar": cmd_text = "Check ping"
+        elif name == "crypto_market": cmd_text = "What is bitcoin price"
+        elif name == "system_snapshot": cmd_text = "System specs"
+        elif name == "vision_ocr": cmd_text = "OCR screen"
+        elif name == "quick_automation": cmd_text = f"Enable {params.get('routine', 'dev_mode')}"
+        self._input.setText(cmd_text)
+        self._send()
+
+    def _quick_prompt(self, prompt: str):
+        if prompt == "show_plugins":
+            self._open_plugin_manager()
+            return
+        self._input.setText(prompt)
+        self._send()
+
+    def _launch_smart_ui(self):
+        ui_script = Path(__file__).resolve().parent / "plugins" / "_effective_learning_ui.py"
+        if ui_script.exists():
+            subprocess.Popen([sys.executable, str(ui_script)], creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+
+    def _launch_clipboard_ui(self):
+        ui_script = Path(__file__).resolve().parent / "plugins" / "_clipboard_ui.py"
+        if ui_script.exists():
+            subprocess.Popen([sys.executable, str(ui_script)], creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+
+    def _launch_focus_ui(self):
+        ui_script = Path(__file__).resolve().parent / "plugins" / "_focus_ui.py"
+        if ui_script.exists():
+            subprocess.Popen([sys.executable, str(ui_script)], creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+
+    def _launch_notes_ui(self):
+        ui_script = Path(__file__).resolve().parent / "plugins" / "_notes_ui.py"
+        if ui_script.exists():
+            subprocess.Popen([sys.executable, str(ui_script)], creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+
+    def _launch_whiteboard_ui(self):
+        ui_script = Path(__file__).resolve().parent / "plugins" / "_whiteboard_ui.py"
+        if ui_script.exists():
+            subprocess.Popen([sys.executable, str(ui_script)], creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
     # ── Clipboard intelligence ───────────────────────────────────────────────────
     def _on_clipboard_changed(self):
         try:
