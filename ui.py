@@ -68,10 +68,10 @@ def _read_full_config() -> dict:
 APP_VERSION  = "SHAVIS"
 APP_PROTOCOL = APP_VERSION.split()[-1]
 
-_DEFAULT_W, _DEFAULT_H = 980, 700
-_MIN_W,     _MIN_H     = 820, 580
-_LEFT_W  = 168
-_RIGHT_W = 340
+_DEFAULT_W, _DEFAULT_H = 1180, 820
+_MIN_W,     _MIN_H     = 940, 660
+_LEFT_W  = 185
+_RIGHT_W = 350
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 
@@ -984,7 +984,7 @@ class MetricBar(QWidget):
         self._color = color
         self._value = 0.0       # 0–100
         self._text  = "--"
-        self.setFixedHeight(38)
+        self.setFixedHeight(34)
         self.setMinimumWidth(80)
 
     def set_value(self, pct: float, text: str):
@@ -1007,7 +1007,7 @@ class MetricBar(QWidget):
         p.drawRoundedRect(QRectF(1, 1, W - 2, H - 2), 4, 4)
 
         bar_h   = 4
-        bar_y   = H - bar_h - 5
+        bar_y   = H - bar_h - 4
         bar_w   = W - 12
         bar_x   = 6
         fill_w  = int(bar_w * self._value / 100)
@@ -1029,11 +1029,11 @@ class MetricBar(QWidget):
 
         p.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
         p.setPen(QPen(qcol(C.TEXT_DIM), 1))
-        p.drawText(QRectF(8, 5, 50, 14), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self._label)
+        p.drawText(QRectF(8, 3, 50, 14), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self._label)
 
         p.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
         p.setPen(QPen(bar_col if self._text != "--" else qcol(C.TEXT_DIM), 1))
-        p.drawText(QRectF(0, 4, W - 6, 16), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, self._text)
+        p.drawText(QRectF(0, 2, W - 6, 16), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, self._text)
 
         p.end()
 
@@ -4076,12 +4076,13 @@ class MainWindow(QMainWindow):
             lay.addWidget(bar)
         lay.addSpacing(4)
         info_panel = QWidget()
+        info_panel.setFixedHeight(64)
         info_panel.setStyleSheet(
             f"background: {C.PANEL2}; border: 1px solid {C.BORDER}; border-radius: 4px;"
         )
         ip_lay = QVBoxLayout(info_panel)
-        ip_lay.setContentsMargins(6, 5, 6, 5)
-        ip_lay.setSpacing(3)
+        ip_lay.setContentsMargins(6, 4, 6, 4)
+        ip_lay.setSpacing(2)
         self._uptime_lbl = QLabel("UP  --:--")
         self._uptime_lbl.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
         self._uptime_lbl.setStyleSheet(f"color: {C.GREEN}; background: transparent; border: none;")
@@ -4134,21 +4135,26 @@ class MainWindow(QMainWindow):
         lay.addWidget(_make_tool_btn("📡 NETWORK RADAR", "Check Ping, IP & Open Ports", lambda: self._execute_plugin_by_name("network_radar", {"action": "full"})))
         lay.addWidget(_make_tool_btn("🧩 ALL PLUGINS (19)", "Manage All Installed Plugins", self._open_plugin_manager))
 
-        
         lay.addStretch()
-        for txt, col in [
-            ("AI CORE\nACTIVE",  C.GREEN),
-            ("SEC\nCLEARED",     C.PRI),
-            ("PROTOCOL\n" + APP_PROTOCOL,   C.TEXT_DIM),
+        badges_row = QHBoxLayout()
+        badges_row.setSpacing(4)
+        badges_row.setContentsMargins(0, 0, 0, 0)
+        for txt, col, tip in [
+            ("CORE ON", C.GREEN, "AI Core Active"),
+            ("SEC OK", C.PRI, "Security Cleared"),
+            (APP_PROTOCOL[:8], C.TEXT_MED, f"Protocol {APP_PROTOCOL}"),
         ]:
             lbl = QLabel(txt)
-            lbl.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+            lbl.setFixedHeight(22)
+            lbl.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
             lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl.setToolTip(tip)
             lbl.setStyleSheet(
                 f"color: {col}; background: {C.PANEL2};"
-                f"border: 1px solid {C.BORDER_A}; border-radius: 3px; padding: 4px;"
+                f"border: 1px solid {C.BORDER_A}; border-radius: 3px; padding: 2px;"
             )
-            lay.addWidget(lbl)
+            badges_row.addWidget(lbl)
+        lay.addLayout(badges_row)
         return w
     def _build_right_panel(self) -> QWidget:
         w = QWidget()

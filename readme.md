@@ -304,8 +304,22 @@ SHAVIS Beta features an auto-discovering, modular plugin architecture in `plugin
 
 ## ⚡ Quick Start
 
+### Option A: 1-Click Launch (Recommended for Windows)
+1. Double-click `setup.bat` (automatically provisions `.venv` and installs all dependencies).
+2. Double-click `start.bat` (launches SHAVIS holographic interface immediately).
+
+### Option B: Standalone Windows Executable (.exe)
+Want to build and distribute SHAVIS as a standalone Windows application without needing Python installed on target machines?
+1. Double-click `build_exe.bat` (or run `python build_exe.py`).
+2. PyInstaller builds an optimized standalone distribution into:
+   ```
+   dist/SHAVIS/SHAVIS.exe
+   ```
+3. Share the `dist/SHAVIS` folder or compress it into a zip file for instant 1-click startup on any Windows 10/11 machine.
+
+### Option C: Manual CLI
 ```bash
-git clone https://github.com/Shazeb Anwar Khan/SHAVIS.git
+git clone https://github.com/shazeb-s-a-k/SHAVIS.git
 cd SHAVIS
 python setup.py        # installs deps for YOUR OS + the browser automation engine
 python main.py
