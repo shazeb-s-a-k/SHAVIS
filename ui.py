@@ -70,7 +70,7 @@ APP_PROTOCOL = APP_VERSION.split()[-1]
 
 _DEFAULT_W, _DEFAULT_H = 980, 700
 _MIN_W,     _MIN_H     = 820, 580
-_LEFT_W  = 148
+_LEFT_W  = 158
 _RIGHT_W = 340
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
@@ -3918,9 +3918,14 @@ class MainWindow(QMainWindow):
         
         self._smart_ui_btn = QPushButton("🧠 SMART LEARNING UI")
         self._smart_ui_btn.setFixedHeight(28)
-        self._smart_ui_btn.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
-        self._smart_ui_btn.setStyleSheet(f"QPushButton {{ background: {C.PANEL}; color: {C.TEXT_MED}; border: 1px solid {C.BORDER}; border-radius: 4px; }}"
-                                    f"QPushButton:hover {{ background: {C.PANEL2}; color: {C.TEXT}; }}")
+        self._smart_ui_btn.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        self._smart_ui_btn.setToolTip("Open Smart Learning & Flashcard System")
+        self._smart_ui_btn.setStyleSheet(
+            f"QPushButton {{ background: {C.PANEL2}; color: {C.TEXT_MED}; "
+            f"border: 1px solid {C.BORDER}; border-radius: 4px; padding: 2px 2px; }}"
+            f"QPushButton:hover {{ background: {C.PANEL}; color: {C.PRI}; border-color: {C.PRI}; }}"
+            f"QPushButton:pressed {{ background: {C.PRI_GHO}; color: {C.PRI}; }}"
+        )
         self._smart_ui_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         
         def _launch_smart_ui():

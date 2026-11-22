@@ -1,3 +1,24 @@
+if __name__ == "__main__":
+    import sys as _sys
+    import os as _os
+    import subprocess as _subprocess
+    _candidates = []
+    _curr = _os.path.dirname(_os.path.abspath(__file__))
+    for _ in range(5):
+        _candidates.append(_os.path.join(_curr, '.venv', 'Scripts', 'python.exe'))
+        _candidates.append(_os.path.join(_curr, 'venv', 'Scripts', 'python.exe'))
+        _candidates.append(_os.path.join(_curr, '.venv', 'bin', 'python'))
+        _candidates.append(_os.path.join(_curr, 'venv', 'bin', 'python'))
+        _parent = _os.path.dirname(_curr)
+        if _parent == _curr:
+            break
+        _curr = _parent
+    _target = next((_os.path.abspath(_c) for _c in _candidates if _os.path.isfile(_c)), None)
+    if _target and _os.path.normcase(_sys.executable) != _os.path.normcase(_target):
+        _sys.exit(_subprocess.call([_target] + _sys.argv))
+
+import os as _os
+import sys as _sys
 import platform as _platform
 import subprocess as _subprocess
 
