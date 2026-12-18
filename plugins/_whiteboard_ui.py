@@ -1,229 +1,260 @@
 """
-plugins/_whiteboard_ui.py — Premium Interactive Whiteboard Component
+plugins/_whiteboard_ui.py — SHAVIS SI Interactive Whiteboard Studio
 """
-import sys
+from __future__ import annotations
+
 import json
+import sys
 from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
+from PyQt6.QtGui import QBrush, QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
-    QApplication, QMainWindow, QGraphicsView, QGraphicsScene, 
-    QVBoxLayout, QHBoxLayout, QWidget, QPushButton, QLabel, QFrame
+    QApplication, QFrame, QGraphicsScene, QGraphicsView, QHBoxLayout,
+    QLabel, QMainWindow, QPushButton, QVBoxLayout, QWidget,
 )
-from PyQt6.QtGui import (
-    QPainter, QPen, QColor, QFont, QPainterPath, QPixmap
+
+from core.si_theme import (
+    animate_window_fade_in, apply_window_branding, build_plugin_stylesheet, derive_palette,
 )
-from PyQt6.QtCore import Qt, QTimer, QPointF, QRectF
 
 STATE_FILE = Path(__file__).parent / "whiteboard_state.json"
 
-class PremiumCard(QFrame):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setStyleSheet("""
-            PremiumCard {
-                background: rgba(5, 18, 28, 0.75);
-                border: 1px solid rgba(13, 51, 71, 0.8);
-                border-radius: 12px;
-            }
-        """)
 
 class VerticalCanvas(QGraphicsView):
-    def __init__(self, scene, parent=None):
+    def __init__(self, scene, pal: dict[str, str], parent=None):
         super().__init__(scene, parent)
+        self._pal = pal
+        self._show_grid = True
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
-        self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
-        self.setStyleSheet("""
-            QGraphicsView {
-                background-color: #040d14; 
-                border: none;
-                border-radius: 12px;
-            }
-            QScrollBar:vertical {
-                background: transparent; width: 10px; border: none; margin: 0px;
-            }
-            QScrollBar::handle:vertical {
-                background: rgba(13, 51, 71, 0.8); border-radius: 5px; min-height: 20px;
-            }
-            QScrollBar::handle:vertical:hover {
-                background: #00d4ff;
-            }
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }
-            
-            QScrollBar:horizontal {
-                height: 0px; width: 0px;
-            }
+        self.setDragMode(QGraphicsView.DragMode.NoDrag)
+        self.setStyleSheet(f"""
+            QGraphicsView {{
+                background-color: {pal['BG']};
+                border: 1px solid {pal['BORDER']};
+                border-radius: 14px;
+            }}
         """)
-        # Disable horizontal scrolling
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+    def drawBackground(self, painter: QPainter, rect: QRectF):
+        super().drawBackground(painter, rect)
+        if not self._show_grid:
+            return
+        dot_col = QColor(self._pal["PRI"])
+        dot_col.setAlpha(42)
+        painter.setPen(QPen(dot_col, 1.5))
+        step = 32
+        x0 = int(rect.left()) - (int(rect.left()) % step)
+        y0 = int(rect.top()) - (int(rect.top()) % step)
+        pts = []
+        for x in range(x0, int(rect.right()) + step, step):
+            for y in range(y0, int(rect.bottom()) + step, step):
+                pts.append(QPointF(x, y))
+        if pts:
+            painter.drawPoints(pts)
+
 
 class Whiteboard(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("SHAVIS — Premium Interactive Whiteboard")
-        self.resize(1600, 900)
-        self.setStyleSheet("""
-            QMainWindow {
-                background: qradialgradient(cx:0.5, cy:0.0, radius: 1.0, fx:0.5, fy:0.0, stop:0 #051421, stop:1 #00060a);
-            }
-        """)
+        self._pal = derive_palette()
+        self.setWindowTitle("SHAVIS SI — Interactive Whiteboard Studio")
+        self.resize(1480, 880)
+        self.setStyleSheet(build_plugin_stylesheet(self._pal))
 
-        # Calculate screen width to make it fit exactly horizontally, but extremely long vertically
         screen = QApplication.primaryScreen()
-        screen_width = screen.size().width()
+        screen_width = screen.size().width() if screen else 1920
         if screen_width < 1000:
             screen_width = 1920
-            
-        self.scene = QGraphicsScene(0, 0, screen_width - 100, 15000) # Very long height
-        self.view = VerticalCanvas(self.scene)
 
-        # Drawing state
+        self.scene = QGraphicsScene(0, 0, screen_width - 100, 15000)
+        self.view = VerticalCanvas(self.scene, self._pal)
+
         self.drawing = False
         self.last_point = None
-        self.current_path = None
-        self.current_color = QColor("#00d4ff")
+        self.current_color_hex = self._pal["PRI"]
+        self.current_color = QColor(self.current_color_hex)
         self.current_width = 3
         self.eraser_mode = False
-
-        self.view.setDragMode(QGraphicsView.DragMode.NoDrag)
+        self._stroke_groups: list[list] = []
+        self._cur_stroke: list = []
 
         self.view.mousePressEvent = self._mouse_press
         self.view.mouseMoveEvent = self._mouse_move
         self.view.mouseReleaseEvent = self._mouse_release
 
         self.init_ui()
+        apply_window_branding(self, QApplication.instance())
+        animate_window_fade_in(self, 210)
 
         self.drawn_count = 0
-        self.timer = QTimer()
+        self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll_state)
         self.timer.start(200)
 
     def init_ui(self):
+        p = self._pal
         cw = QWidget()
+        cw.setObjectName("SiRoot")
         lay = QVBoxLayout(cw)
-        lay.setContentsMargins(20, 20, 20, 20)
-        lay.setSpacing(15)
-        
-        toolbar_card = PremiumCard()
-        toolbar_lay = QHBoxLayout(toolbar_card)
-        toolbar_lay.setContentsMargins(15, 10, 15, 10)
-        toolbar_lay.setSpacing(10)
-        
-        title = QLabel("◈ SHAVIS WHITEBOARD")
+        lay.setContentsMargins(16, 14, 16, 16)
+        lay.setSpacing(12)
+
+        toolbar_card = QFrame()
+        toolbar_card.setObjectName("SiHeader")
+        t_lay = QHBoxLayout(toolbar_card)
+        t_lay.setContentsMargins(16, 10, 16, 10)
+        t_lay.setSpacing(8)
+
+        badge = QLabel("◈ SI STUDIO")
+        badge.setFont(QFont("Consolas", 8, QFont.Weight.Bold))
+        badge.setStyleSheet(
+            f"color: {p['PRI']}; background: {p['PRI_GHO']}; border: 1px solid {p['PRI']}; "
+            f"border-radius: 10px; padding: 3px 9px;"
+        )
+        t_lay.addWidget(badge)
+
+        title = QLabel("INTERACTIVE WHITEBOARD")
         title.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
-        title.setStyleSheet("color: #00d4ff; letter-spacing: 2px; background: transparent; border: none;")
-        toolbar_lay.addWidget(title)
-        
-        toolbar_lay.addStretch(1)
-        
-        tools_lbl = QLabel("TOOLS:")
-        tools_lbl.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-        tools_lbl.setStyleSheet("color: #007a99; background: transparent; border: none;")
-        toolbar_lay.addWidget(tools_lbl)
-        
-        colors = [("#00d4ff", "Cyan"), ("#00ff88", "Green"), ("#ffaa00", "Yellow"), 
-                  ("#ff3366", "Pink"), ("#ffffff", "White")]
+        title.setStyleSheet(f"color: {p['WHITE']}; letter-spacing: 1px;")
+        t_lay.addWidget(title)
+        t_lay.addStretch(1)
+
+        # Color swatches
+        self._color_btns: dict[str, QPushButton] = {}
+        colors = [
+            (p["PRI"], "Accent"),
+            ("#10f0a0", "Emerald"),
+            ("#ffd147", "Amber"),
+            ("#ff4769", "Crimson"),
+            ("#eef9ff", "White"),
+        ]
         for hex_code, name in colors:
             btn = QPushButton()
-            btn.setFixedSize(25, 25)
+            btn.setFixedSize(26, 26)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setToolTip(name)
-            btn.setStyleSheet(f"""
-                QPushButton {{
-                    background: {hex_code}; border-radius: 12px; border: 2px solid #000;
-                }}
-                QPushButton:hover {{ border: 2px solid #fff; }}
-            """)
-            btn.clicked.connect(lambda checked, h=hex_code: self.set_pen_color(h))
-            toolbar_lay.addWidget(btn)
-            
-        toolbar_lay.addSpacing(15)
-        
-        btn_thin = QPushButton("Thin")
-        btn_med = QPushButton("Med")
-        btn_thick = QPushButton("Thick")
-        
-        for idx, btn in enumerate([btn_thin, btn_med, btn_thick]):
-            width = [2, 5, 10][idx]
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            self._style_tool_btn(btn)
-            btn.clicked.connect(lambda checked, w=width: self.set_pen_width(w))
-            toolbar_lay.addWidget(btn)
+            btn.clicked.connect(lambda _=False, h=hex_code: self.set_pen_color(h))
+            t_lay.addWidget(btn)
+            self._color_btns[hex_code] = btn
+        self._refresh_color_btns()
 
-        toolbar_lay.addSpacing(15)
-        
-        self.btn_eraser = QPushButton("Eraser")
+        t_lay.addSpacing(8)
+
+        # Width pills
+        self._width_btns: dict[int, QPushButton] = {}
+        for label, width in [("Fine", 2), ("Med", 4), ("Bold", 8), ("Marker", 14)]:
+            b = QPushButton(label)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _=False, w=width: self.set_pen_width(w))
+            t_lay.addWidget(b)
+            self._width_btns[width] = b
+        self._refresh_width_btns()
+
+        t_lay.addSpacing(8)
+
+        self.btn_eraser = QPushButton("◻ Eraser")
+        self.btn_eraser.setCheckable(True)
         self.btn_eraser.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._style_tool_btn(self.btn_eraser, is_toggle=True)
         self.btn_eraser.clicked.connect(self.toggle_eraser)
-        toolbar_lay.addWidget(self.btn_eraser)
-        
-        toolbar_lay.addSpacing(15)
-        
-        btn_clear = QPushButton("🗑 CLEAR")
+        t_lay.addWidget(self.btn_eraser)
+
+        self.btn_grid = QPushButton("# Grid")
+        self.btn_grid.setCheckable(True)
+        self.btn_grid.setChecked(True)
+        self.btn_grid.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_grid.clicked.connect(self.toggle_grid)
+        t_lay.addWidget(self.btn_grid)
+
+        btn_undo = QPushButton("↩ Undo")
+        btn_undo.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_undo.clicked.connect(self.undo_stroke)
+        t_lay.addWidget(btn_undo)
+
+        btn_clear = QPushButton("🗑 Clear")
+        btn_clear.setObjectName("SiDanger")
         btn_clear.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_clear.setStyleSheet("""
-            QPushButton {
-                color: #ff3366; background: rgba(50, 0, 0, 0.4); 
-                border: 1px solid #660000; border-radius: 8px; padding: 6px 15px;
-                font-family: 'Segoe UI'; font-weight: bold;
-            }
-            QPushButton:hover { background: #660000; color: #fff; border-color: #ff3366; }
-        """)
         btn_clear.clicked.connect(self.clear_all)
-        toolbar_lay.addWidget(btn_clear)
-        
+        t_lay.addWidget(btn_clear)
+
         lay.addWidget(toolbar_card)
         lay.addWidget(self.view, 1)
         self.setCentralWidget(cw)
-        
-        # Make sure view starts exactly at the top left corner (0,0)
         self.view.ensureVisible(0, 0, 10, 10)
 
-    def _style_tool_btn(self, btn, is_toggle=False):
-        btn.setStyleSheet("""
-            QPushButton {
-                color: #8ffcff; background: rgba(1, 21, 32, 0.9); 
-                border: 1px solid #0d3347; border-radius: 8px; padding: 6px 12px;
-                font-family: 'Segoe UI'; font-weight: bold;
-            }
-            QPushButton:hover { background: #00364d; border-color: #00d4ff; color: #fff; }
-        """)
-        if is_toggle:
-            btn.setCheckable(True)
+    def _refresh_color_btns(self):
+        for hx, btn in self._color_btns.items():
+            active = (not self.eraser_mode) and (hx.lower() == self.current_color_hex.lower())
+            btn.setStyleSheet(f"""
+                QPushButton {{
+                    background: {hx}; border-radius: 13px; padding: 0;
+                    border: {'3px solid #ffffff' if active else '2px solid #091824'};
+                }}
+                QPushButton:hover {{ border: 2px solid #ffffff; }}
+            """)
 
-    def set_pen_color(self, hex_code):
+    def _refresh_width_btns(self):
+        p = self._pal
+        for w, btn in self._width_btns.items():
+            on = (not self.eraser_mode) and (w == self.current_width)
+            btn.setStyleSheet(
+                f"background: {p['PRI_GHO'] if on else p['PANEL']}; "
+                f"color: {p['WHITE'] if on else p['TEXT_MED']}; "
+                f"border: 1px solid {p['PRI'] if on else p['BORDER']};"
+            )
+
+    def set_pen_color(self, hex_code: str):
+        self.current_color_hex = hex_code
         self.current_color = QColor(hex_code)
         self.eraser_mode = False
         self.btn_eraser.setChecked(False)
+        self._refresh_color_btns()
+        self._refresh_width_btns()
 
-    def set_pen_width(self, width):
+    def set_pen_width(self, width: int):
         self.current_width = width
         self.eraser_mode = False
         self.btn_eraser.setChecked(False)
+        self._refresh_color_btns()
+        self._refresh_width_btns()
 
     def toggle_eraser(self):
         self.eraser_mode = self.btn_eraser.isChecked()
+        self._refresh_color_btns()
+        self._refresh_width_btns()
+
+    def toggle_grid(self):
+        self.view._show_grid = self.btn_grid.isChecked()
+        self.view.viewport().update()
+
+    def undo_stroke(self):
+        if self._stroke_groups:
+            grp = self._stroke_groups.pop()
+            for it in grp:
+                self.scene.removeItem(it)
+            self.save_snapshot()
 
     def _mouse_press(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self.drawing = True
-            pos = self.view.mapToScene(event.pos())
-            self.last_point = pos
-            self.current_path = QPainterPath(pos)
+            self.last_point = self.view.mapToScene(event.pos())
+            self._cur_stroke = []
         else:
             super(VerticalCanvas, self.view).mousePressEvent(event)
 
     def _mouse_move(self, event):
         if self.drawing and self.last_point:
             pos = self.view.mapToScene(event.pos())
-            self.current_path.lineTo(pos)
-            
-            if self.eraser_mode:
-                pen = QPen(QColor("#040d14"), self.current_width * 5)
-            else:
-                pen = QPen(self.current_color, self.current_width)
-                
+            pen = QPen(QColor(self._pal["BG"]), self.current_width * 5) if self.eraser_mode else QPen(self.current_color, self.current_width)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-            self.scene.addLine(self.last_point.x(), self.last_point.y(), pos.x(), pos.y(), pen)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            it = self.scene.addLine(self.last_point.x(), self.last_point.y(), pos.x(), pos.y(), pen)
+            self._cur_stroke.append(it)
             self.last_point = pos
         else:
             super(VerticalCanvas, self.view).mouseMoveEvent(event)
@@ -232,34 +263,32 @@ class Whiteboard(QMainWindow):
         rect = self.scene.itemsBoundingRect()
         if rect.isNull() or rect.width() == 0:
             rect = QRectF(0, 0, 1000, 700)
-            
-        padding = 50
-        rect = rect.adjusted(-padding, -padding, padding, padding)
-        
+        pad = 50
+        rect = rect.adjusted(-pad, -pad, pad, pad)
         pixmap = QPixmap(int(rect.width()), int(rect.height()))
-        pixmap.fill(QColor("#040d14"))
-        
+        pixmap.fill(QColor(self._pal["BG"]))
         painter = QPainter(pixmap)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        
-        target_rect = QRectF(0, 0, rect.width(), rect.height())
-        self.scene.render(painter, target_rect, rect)
-        
+        self.scene.render(painter, QRectF(0, 0, rect.width(), rect.height()), rect)
         painter.end()
         pixmap.save(str(STATE_FILE.with_name("whiteboard_snapshot.jpg")), "JPG")
 
     def _mouse_release(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self.drawing = False
+            if self._cur_stroke:
+                self._stroke_groups.append(self._cur_stroke)
+                self._cur_stroke = []
             self.save_snapshot()
         else:
             super(VerticalCanvas, self.view).mouseReleaseEvent(event)
 
     def clear_all(self):
         self.scene.clear()
+        self._stroke_groups.clear()
         self.drawn_count = 0
         if STATE_FILE.exists():
-            STATE_FILE.write_text("[]")
+            STATE_FILE.write_text("[]", encoding="utf-8")
         self.save_snapshot()
 
     def poll_state(self):
@@ -270,50 +299,39 @@ class Whiteboard(QMainWindow):
             if not text.strip():
                 return
             data = json.loads(text)
-            
-            # Allow full reset if the board was cleared externally
             if len(data) < self.drawn_count:
                 self.scene.clear()
+                self._stroke_groups.clear()
                 self.drawn_count = 0
-                self.last_text_y = 50 # Start from the top left
-            
+                self.last_text_y = 50
             changed = len(data) > self.drawn_count
             for item in data[self.drawn_count:]:
                 self.render_item(item)
             self.drawn_count = len(data)
             if changed:
                 self.save_snapshot()
-        except Exception as e:
+        except Exception:
             pass
 
     def render_item(self, item):
-        pen = QPen(QColor(item.get("color", "#00d4ff")), 3)
+        pen = QPen(QColor(item.get("color", self._pal["PRI"])), 3)
         if item["type"] == "shape":
             s = item["shape"]
-            # Coordinates are strictly top-left absolute now (no offset)
             if s == "rectangle":
-                x, y, w, h = item["x1"], item["y1"], item["x2"] - item["x1"], item["y2"] - item["y1"]
-                self.scene.addRect(x, y, w, h, pen)
+                self.scene.addRect(item["x1"], item["y1"], item["x2"] - item["x1"], item["y2"] - item["y1"], pen)
             elif s == "circle":
                 r = item["x2"]
-                x, y = item["x1"] - r, item["y1"] - r
-                self.scene.addEllipse(x, y, r*2, r*2, pen)
+                self.scene.addEllipse(item["x1"] - r, item["y1"] - r, r * 2, r * 2, pen)
             elif s == "line":
                 self.scene.addLine(item["x1"], item["y1"], item["x2"], item["y2"], pen)
         elif item["type"] == "text":
-            txt = self.scene.addText(item["text"], QFont("Courier New", item.get("size", 24), QFont.Weight.Bold))
-            txt.setDefaultTextColor(QColor(item.get("color", "#00d4ff")))
-            
-            # Start writing directly from Top-Left (50, 50) and flow downwards
+            txt = self.scene.addText(item["text"], QFont("Consolas", item.get("size", 24), QFont.Weight.Bold))
+            txt.setDefaultTextColor(QColor(item.get("color", self._pal["PRI"])))
             x = item.get("x", 50)
-            y = item.get("y", 0)
-            current_y = getattr(self, "last_text_y", 50)
-            
-            if y < current_y:
-                y = current_y
-                
+            y = max(item.get("y", 0), getattr(self, "last_text_y", 50))
             txt.setPos(x, y)
             self.last_text_y = y + txt.boundingRect().height() + 10
+
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)

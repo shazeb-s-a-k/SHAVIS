@@ -106,7 +106,8 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
     if action == "show_ui":
         ui_script = Path(__file__).resolve().parent / "_clipboard_ui.py"
         if ui_script.exists():
-            subprocess.Popen([sys.executable, str(ui_script)], creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+            args = [sys.executable, "--run-script", str(ui_script)] if getattr(sys, "frozen", False) else [sys.executable, str(ui_script)]
+            subprocess.Popen(args, creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
             msg = "Opened the Smart Clipboard HUD overlay."
         else:
             msg = f"Clipboard currently has {len(current)} characters. History holds {len(history)} entries."

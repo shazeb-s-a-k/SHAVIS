@@ -6,7 +6,11 @@
     <title>SHAVIS Avatar Viewer</title>
     <style>
         body { margin: 0; overflow: hidden; background-color: transparent; }
-        canvas { display: block; }
+        canvas {
+            display: block;
+            -webkit-mask-image: linear-gradient(to bottom, rgba(0,0,0,1) 74%, rgba(0,0,0,0.85) 86%, rgba(0,0,0,0) 100%);
+            mask-image: linear-gradient(to bottom, rgba(0,0,0,1) 74%, rgba(0,0,0,0.85) 86%, rgba(0,0,0,0) 100%);
+        }
     </style>
     <script src="three.min.js"></script>
     <script src="GLTFLoader.js"></script>
@@ -14,8 +18,20 @@
 <body>
     <script>
         let scene, camera, renderer, avatar, mixer, clock, jawBone = null, initialJawRot = 0;
+        let headBone = null, neckBone = null, spineBone = null;
+        let initHeadRot = { x: 0, y: 0, z: 0 }, initNeckRot = { x: 0, y: 0, z: 0 }, initSpineRot = { x: 0, y: 0, z: 0 };
+        let rimLight = null, keyLight = null;
         let jawMorphIndex = -1;
+        let upperUpIdx = -1, wideIdx = -1, funnelIdx = -1;
+        let tongueBone = null, initTongueRotX = 0;
         let avatarMeshes = [];
+        let animTime = 0, nextAutoBlink = 2.8, autoBlinkTimer = 0;
+        let targetJaw = 0, currentJaw = 0;
+        let targetWide = 0, currentWide = 0;
+        let targetBlink = 0, currentBlink = 0;
+        let hudState = 'IDLE', isSpeaking = false, isMuted = false, audioAmp = 0;
+        let targetRimColor = new THREE.Color(0x00d4ff);
+        let targetRimIntensity = 0.45;
 
         function init() {
             scene = new THREE.Scene();
@@ -29,61 +45,108 @@
             renderer.setSize(window.innerWidth, window.innerHeight);
             renderer.setClearColor(0x000000, 0); 
             renderer.outputEncoding = THREE.sRGBEncoding;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 0.98;
             document.body.appendChild(renderer.domElement);
 
-            // Lighting fixed so it doesn't look blown out
-            const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
+            // Soft 3-point portrait studio lighting + gentle back rim accent
+            const ambientLight = new THREE.HemisphereLight(0xfff7f0, 0x261f1c, 0.70);
             scene.add(ambientLight);
             
-            const pointLight = new THREE.PointLight(0xffffff, 0.8);
-            pointLight.position.set(1, 2, 2);
-            scene.add(pointLight);
+            keyLight = new THREE.DirectionalLight(0xfff5e8, 0.82);
+            keyLight.position.set(1.2, 2.0, 2.6);
+            scene.add(keyLight);
 
-            const backLight = new THREE.PointLight(0xffffff, 0.3);
-            backLight.position.set(-1, 2, -2);
-            scene.add(backLight);
+            const fillLight = new THREE.DirectionalLight(0xf0f4ff, 0.35);
+            fillLight.position.set(-1.6, 1.4, 2.0);
+            scene.add(fillLight);
+
+            rimLight = new THREE.DirectionalLight(0x9ad8ff, 0.14);
+            rimLight.position.set(-0.9, 1.7, -2.6);
+            scene.add(rimLight);
 
             window.addEventListener('resize', onWindowResize, false);
             animate();
         }
 
         function loadModel(path) {
+            window.__avatarStatus = 'loading';
             const loader = new THREE.GLTFLoader();
             loader.load(path, function (gltf) {
                 if (avatar) scene.remove(avatar);
                 avatar = gltf.scene;
+                jawBone = null; headBone = null; neckBone = null; spineBone = null; tongueBone = null;
+                jawMorphIndex = -1; upperUpIdx = -1; wideIdx = -1; funnelIdx = -1;
                 if (gltf.animations && gltf.animations.length > 0) {
                     mixer = new THREE.AnimationMixer(avatar);
                     mixer.clipAction(gltf.animations[0]).play();
                 }
                 
                 avatar.traverse((child) => {
-                    // FIX GHOSTLY TRANSPARENCY
+                    // Tune studio PBR materials: prevent eyebrow/hair neon glare & alpha artifacts
                     if (child.isMesh && child.material) {
-                        if (Array.isArray(child.material)) {
-                            child.material.forEach(mat => {
+                        const nmLow = (child.name || '').toLowerCase();
+                        const isBrow = nmLow.includes('eyebrow');
+                        const isHair = nmLow.includes('short');
+                        const isSkinOrEye = nmLow.includes('high-poly') || nmLow === 'human' || nmLow.includes('body');
+                        if (isBrow) child.renderOrder = 2;
+                        const _tuneMat = (mat) => {
+                            mat.vertexColors = false;
+                            if ('clearcoat' in mat) mat.clearcoat = 0.0;
+                            if (isBrow) {
+                                // Eyebrow hair cards need soft feathered alpha & zero normal/specular glare
+                                mat.transparent = true;
+                                mat.alphaTest = 0.04;
+                                mat.depthWrite = false;
+                                mat.side = THREE.FrontSide;
+                                mat.normalMap = null;
+                                mat.metalness = 0.0;
+                                mat.roughness = 0.98;
+                                if ('reflectivity' in mat) mat.reflectivity = 0.0;
+                                if ('specularIntensity' in mat) mat.specularIntensity = 0.0;
+                            } else if (isHair) {
                                 mat.transparent = false;
-                                mat.alphaTest = 0.5;
-                                mat.transparent = false;
-                                mat.alphaTest = 0.1;
+                                mat.alphaTest = 0.28;
                                 mat.depthWrite = true;
-                                mat.vertexColors = false;
-                                mat.needsUpdate = true;
-                            });
+                                mat.metalness = 0.0;
+                                mat.roughness = 0.96;
+                                if ('reflectivity' in mat) mat.reflectivity = 0.04;
+                                if ('specularIntensity' in mat) mat.specularIntensity = 0.05;
+                            } else {
+                                mat.transparent = false;
+                                mat.alphaTest = isSkinOrEye ? 0.35 : 0.1;
+                                mat.depthWrite = true;
+                                if (typeof mat.roughness === 'number') {
+                                    mat.roughness = Math.max(mat.roughness, isSkinOrEye ? 0.72 : 0.65);
+                                }
+                                if ('reflectivity' in mat) mat.reflectivity = 0.22;
+                            }
+                            mat.needsUpdate = true;
+                        };
+                        if (Array.isArray(child.material)) {
+                            child.material.forEach(_tuneMat);
                         } else {
-                            child.material.transparent = false;
-                            child.material.alphaTest = 0.5;
-                            child.material.transparent = false;
-                            child.material.alphaTest = 0.1;
-                            child.material.depthWrite = true;
-                            child.material.vertexColors = false;
-                            child.material.needsUpdate = true;
+                            _tuneMat(child.material);
                         }
                     }
-                    // GRAB JAW BONE FOR LIP SYNC
-                    if (child.isBone && child.name.toLowerCase() === 'jaw') {
-                        jawBone = child;
-                        initialJawRot = jawBone.rotation.x;
+                    if (child.isBone) {
+                        const bn = child.name.toLowerCase();
+                        if (bn === 'jaw' || bn.includes('jaw')) {
+                            jawBone = child;
+                            initialJawRot = jawBone.rotation.x;
+                        } else if (bn === 'tongue01') {
+                            tongueBone = child;
+                            initTongueRotX = child.rotation.x;
+                        } else if ((bn === 'head' || bn.endsWith('_head') || bn === 'mixamorighead') && !headBone) {
+                            headBone = child;
+                            initHeadRot = { x: child.rotation.x, y: child.rotation.y, z: child.rotation.z };
+                        } else if ((bn === 'neck' || bn.endsWith('_neck') || bn === 'mixamorigneck') && !neckBone) {
+                            neckBone = child;
+                            initNeckRot = { x: child.rotation.x, y: child.rotation.y, z: child.rotation.z };
+                        } else if ((bn === 'spine2' || bn === 'upperchest' || bn === 'chest') && !spineBone) {
+                            spineBone = child;
+                            initSpineRot = { x: child.rotation.x, y: child.rotation.y, z: child.rotation.z };
+                        }
                     }
                 });
                 
@@ -97,38 +160,96 @@
                         if (node.morphTargetDictionary['jawOpen'] !== undefined) {
                             jawMorphIndex = node.morphTargetDictionary['jawOpen'];
                         }
+                        if (node.morphTargetDictionary['mouthUpperUp'] !== undefined) {
+                            upperUpIdx = node.morphTargetDictionary['mouthUpperUp'];
+                        }
+                        if (node.morphTargetDictionary['mouthWide'] !== undefined) {
+                            wideIdx = node.morphTargetDictionary['mouthWide'];
+                        }
+                        if (node.morphTargetDictionary['mouthFunnel'] !== undefined) {
+                            funnelIdx = node.morphTargetDictionary['mouthFunnel'];
+                        }
                     }
                 });
+                window.__avatarStatus = 'loaded';
+            }, undefined, function (err) {
+                console.error('Failed to load avatar GLB:', err);
+                window.__avatarStatus = 'error';
             });
         }
 
         function setJawOpen(value) {
-            if (jawMorphIndex !== -1) {
-                // If ARKit shape keys actually worked, use them!
-                for (let i = 0; i < avatarMeshes.length; i++) {
-                    const mesh = avatarMeshes[i];
-                    if (mesh.morphTargetInfluences) {
-                        mesh.morphTargetInfluences[jawMorphIndex] = value;
-                    }
-                }
-            } else if (jawBone) {
-                // Rotate jaw bone for lip sync if shape keys missing
-                jawBone.rotation.x = initialJawRot + (value * 0.3);
-            } else if (avatar) {
-                avatar.rotation.x = value * 0.05; // Fallback nod
+            targetJaw = Math.max(0, Math.min(1, Number(value) || 0));
+        }
+
+        function setMouthShape(jawVal, wideVal, blinkVal) {
+            targetJaw = Math.max(0, Math.min(1, Number(jawVal) || 0));
+            targetWide = Math.max(-1, Math.min(1, Number(wideVal) || 0));
+            if (blinkVal !== undefined) {
+                targetBlink = Math.max(0, Math.min(1, Number(blinkVal) || 0));
             }
         }
         
         function setBlink(value) {
+            targetBlink = Math.max(0, Math.min(1, Number(value) || 0));
+        }
+
+        function setAvatarState(state, speaking, muted, amp, accentHex) {
+            hudState = String(state || 'IDLE').toUpperCase();
+            isSpeaking = Boolean(speaking);
+            isMuted = Boolean(muted);
+            audioAmp = Math.max(0, Math.min(1, Number(amp) || 0));
+
+            if (isMuted) {
+                targetRimColor.setHex(0xd87a90);
+                targetRimIntensity = 0.18;
+            } else if (isSpeaking) {
+                targetRimColor.setHex(0xffb878);
+                targetRimIntensity = 0.20 + audioAmp * 0.12;
+            } else if (hudState === 'THINKING' || hudState === 'PROCESSING') {
+                targetRimColor.setHex(0xffe08a);
+                targetRimIntensity = 0.18;
+            } else if (hudState === 'LISTENING') {
+                targetRimColor.setHex(0x8ee8c8);
+                targetRimIntensity = 0.16 + audioAmp * 0.10;
+            } else {
+                if (accentHex && /^#[0-9a-fA-F]{6}$/.test(accentHex)) {
+                    targetRimColor.set(accentHex).lerp(new THREE.Color(0xffffff), 0.55);
+                } else {
+                    targetRimColor.setHex(0x9ad8ff);
+                }
+                targetRimIntensity = 0.15;
+            }
+        }
+
+        function _applyMorphs(jawVal, blinkVal, wideVal = 0) {
+            if (jawMorphIndex !== -1) {
+                for (let i = 0; i < avatarMeshes.length; i++) {
+                    const mesh = avatarMeshes[i];
+                    if (mesh.morphTargetInfluences) {
+                        mesh.morphTargetInfluences[jawMorphIndex] = jawVal;
+                    }
+                }
+            } else if (jawBone) {
+                const restSeal = Math.max(0, 1.0 - jawVal * 6.0) * 0.022;
+                jawBone.rotation.x = initialJawRot + (jawVal * 0.355) - restSeal;
+                if (tongueBone) {
+                    tongueBone.rotation.x = initTongueRotX - (jawVal * 0.14);
+                }
+            }
+            const upperVal = Math.max(0, Math.min(1, jawVal * 0.92 + Math.max(0, wideVal) * 0.25));
+            const spreadVal = Math.max(0, wideVal);
+            const funnelVal = Math.max(0, -wideVal);
             for (let i = 0; i < avatarMeshes.length; i++) {
                 const mesh = avatarMeshes[i];
-                if (mesh.morphTargetInfluences) {
-                    if (mesh.morphTargetDictionary['eyeBlinkLeft'] !== undefined) {
-                        mesh.morphTargetInfluences[mesh.morphTargetDictionary['eyeBlinkLeft']] = value;
-                    }
-                    if (mesh.morphTargetDictionary['eyeBlinkRight'] !== undefined) {
-                        mesh.morphTargetInfluences[mesh.morphTargetDictionary['eyeBlinkRight']] = value;
-                    }
+                const dict = mesh.morphTargetDictionary;
+                const inf = mesh.morphTargetInfluences;
+                if (inf && dict) {
+                    if (dict['mouthUpperUp'] !== undefined) inf[dict['mouthUpperUp']] = upperVal;
+                    if (dict['mouthWide'] !== undefined) inf[dict['mouthWide']] = spreadVal;
+                    if (dict['mouthFunnel'] !== undefined) inf[dict['mouthFunnel']] = funnelVal;
+                    if (dict['eyeBlinkLeft'] !== undefined) inf[dict['eyeBlinkLeft']] = blinkVal;
+                    if (dict['eyeBlinkRight'] !== undefined) inf[dict['eyeBlinkRight']] = blinkVal;
                 }
             }
         }
@@ -141,7 +262,74 @@
 
         function animate() {
             requestAnimationFrame(animate);
-            if (mixer) mixer.update(clock.getDelta());
+            const dt = Math.min(0.05, clock.getDelta());
+            animTime += dt;
+            if (mixer) mixer.update(dt);
+
+            // Smooth jaw, lip shape + automatic blinking
+            currentJaw += (targetJaw - currentJaw) * (1.0 - Math.exp(-dt * 28.0));
+            currentWide += (targetWide - currentWide) * (1.0 - Math.exp(-dt * 24.0));
+            nextAutoBlink -= dt;
+            if (nextAutoBlink <= 0) {
+                autoBlinkTimer = 0.16;
+                nextAutoBlink = 2.6 + Math.random() * 2.8;
+            }
+            let autoB = 0;
+            if (autoBlinkTimer > 0) {
+                autoBlinkTimer -= dt;
+                autoB = Math.sin(Math.max(0, autoBlinkTimer / 0.16) * Math.PI);
+            }
+            const desiredBlink = Math.max(targetBlink, autoB);
+            currentBlink += (desiredBlink - currentBlink) * (1.0 - Math.exp(-dt * 32.0));
+            _applyMorphs(currentJaw, currentBlink, currentWide);
+
+            // Organic breathing, idle sway, and state-reactive posture
+            if (avatar) {
+                const swayRate = isSpeaking ? 1.8 : (hudState === 'THINKING' ? 1.4 : 0.75);
+                const t = animTime * swayRate;
+                let pitch = 0.015 * Math.sin(animTime * 1.1);
+                let yaw = 0.045 * Math.sin(animTime * 0.55) + 0.02 * Math.sin(animTime * 1.15);
+                let roll = 0.012 * Math.cos(animTime * 0.65);
+
+                if (isMuted) {
+                    pitch += 0.05;
+                    yaw *= 0.4;
+                } else if (hudState === 'THINKING' || hudState === 'PROCESSING') {
+                    pitch -= 0.035;
+                    yaw += 0.065 * Math.sin(animTime * 0.9);
+                    roll += 0.045;
+                } else if (isSpeaking) {
+                    pitch += -0.03 * currentJaw * Math.sin(animTime * 5.2);
+                    yaw += 0.035 * Math.sin(t * 1.1);
+                } else if (hudState === 'LISTENING') {
+                    pitch -= 0.02 + audioAmp * 0.02;
+                    yaw *= 0.65;
+                }
+
+                if (headBone) {
+                    headBone.rotation.x += (initHeadRot.x + pitch - headBone.rotation.x) * 0.12;
+                    headBone.rotation.y += (initHeadRot.y + yaw - headBone.rotation.y) * 0.12;
+                    headBone.rotation.z += (initHeadRot.z + roll - headBone.rotation.z) * 0.12;
+                } else {
+                    avatar.rotation.x += (pitch * 0.6 - avatar.rotation.x) * 0.1;
+                    avatar.rotation.y += (yaw - avatar.rotation.y) * 0.1;
+                    avatar.rotation.z += (roll * 0.5 - avatar.rotation.z) * 0.1;
+                }
+                if (neckBone) {
+                    neckBone.rotation.y += (initNeckRot.y + yaw * 0.4 - neckBone.rotation.y) * 0.1;
+                }
+                if (spineBone) {
+                    const breath = 0.014 * Math.sin(animTime * 1.6);
+                    spineBone.rotation.x += (initSpineRot.x + breath - spineBone.rotation.x) * 0.1;
+                }
+                avatar.position.y = 0.008 * Math.sin(animTime * 1.6);
+            }
+
+            if (rimLight) {
+                rimLight.color.lerp(targetRimColor, 0.12);
+                rimLight.intensity += (targetRimIntensity - rimLight.intensity) * 0.12;
+            }
+
             renderer.render(scene, camera);
         }
 

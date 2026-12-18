@@ -2,20 +2,43 @@ if __name__ == "__main__":
     import sys as _sys
     import os as _os
     import subprocess as _subprocess
-    _candidates = []
-    _curr = _os.path.dirname(_os.path.abspath(__file__))
-    for _ in range(5):
-        _candidates.append(_os.path.join(_curr, '.venv', 'Scripts', 'python.exe'))
-        _candidates.append(_os.path.join(_curr, 'venv', 'Scripts', 'python.exe'))
-        _candidates.append(_os.path.join(_curr, '.venv', 'bin', 'python'))
-        _candidates.append(_os.path.join(_curr, 'venv', 'bin', 'python'))
-        _parent = _os.path.dirname(_curr)
-        if _parent == _curr:
-            break
-        _curr = _parent
-    _target = next((_os.path.abspath(_c) for _c in _candidates if _os.path.isfile(_c)), None)
-    if _target and _os.path.normcase(_sys.executable) != _os.path.normcase(_target):
-        _sys.exit(_subprocess.call([_target] + _sys.argv))
+
+    if getattr(_sys, "frozen", False):
+        import multiprocessing as _mp
+        _mp.freeze_support()
+        _script_arg = None
+        _script_args = []
+        if len(_sys.argv) >= 3 and _sys.argv[1] == "--run-script":
+            _script_arg = _sys.argv[2]
+            _script_args = _sys.argv[3:]
+        elif len(_sys.argv) >= 2 and _sys.argv[1].lower().endswith(".py") and _os.path.isfile(_sys.argv[1]):
+            _script_arg = _sys.argv[1]
+            _script_args = _sys.argv[2:]
+        if _script_arg and _os.path.isfile(_script_arg):
+            import runpy as _runpy
+            _exe_dir = _os.path.dirname(_os.path.abspath(_sys.executable))
+            _scr_dir = _os.path.dirname(_os.path.abspath(_script_arg))
+            for _p in (_scr_dir, _exe_dir):
+                if _p not in _sys.path:
+                    _sys.path.insert(0, _p)
+            _sys.argv = [_script_arg] + _script_args
+            _runpy.run_path(_script_arg, run_name="__main__")
+            _sys.exit(0)
+    else:
+        _candidates = []
+        _curr = _os.path.dirname(_os.path.abspath(__file__))
+        for _ in range(5):
+            _candidates.append(_os.path.join(_curr, '.venv', 'Scripts', 'python.exe'))
+            _candidates.append(_os.path.join(_curr, 'venv', 'Scripts', 'python.exe'))
+            _candidates.append(_os.path.join(_curr, '.venv', 'bin', 'python'))
+            _candidates.append(_os.path.join(_curr, 'venv', 'bin', 'python'))
+            _parent = _os.path.dirname(_curr)
+            if _parent == _curr:
+                break
+            _curr = _parent
+        _target = next((_os.path.abspath(_c) for _c in _candidates if _os.path.isfile(_c)), None)
+        if _target and _os.path.normcase(_sys.executable) != _os.path.normcase(_target):
+            _sys.exit(_subprocess.call([_target] + _sys.argv))
 
 import os as _os
 import sys as _sys
@@ -82,7 +105,9 @@ from memory.memory_manager import (
 # Only tools that are tied to live-session state stay inline in this file
 # (screen_process, close_camera, save_memory, manage_monitor, shutdown_shavis,
 # system_status).
-from actions.screen_processor  import _capture_camera, _capture_screen, _capture_whiteboard
+from actions.screen_processor  import (
+    _capture_camera, _capture_screen, _capture_whiteboard, _capture_scanner,
+)
 from actions.system_monitor    import SystemMonitor, get_system_status
 from actions.proactive         import ProactiveEngine
 from actions.background_monitor import (
@@ -93,6 +118,7 @@ from memory.config_manager     import (
     get_brief_enabled, get_media_resolution, get_proactive_audio_enabled,
     get_push_to_talk_enabled, get_thinking_enabled, get_turn_tuning, get_voice,
     get_wake_word_enabled, save_wake_word_enabled,    get_input_device, get_output_device,
+    get_mic_profile,
 )
 from core.plugin_loader        import discover_plugins
 from core                      import undo as undo_stack
@@ -100,6 +126,7 @@ from core                      import confirm as confirm_gate
 from core                      import audio_devices
 from core.action_loader        import discover_actions
 from core.echo                 import EchoGuard
+from core.mic_dsp              import MicProcessor
 from core.viseme               import VisemeStream
 from core.wake_word            import (
     WakeWordDetector, is_ready as wake_is_ready, install_and_download as wake_install,
@@ -255,7 +282,7 @@ def _describe_tools(declarations) -> str:
         if not name:
             continue
         desc = " ".join(str(desc).split())
-        lines.append(f"- {name}: {desc[:150]}" if desc else f"- {name}")
+        lines.append(f"- {name}: {desc[:76]}" if desc else f"- {name}")
     return "\n".join(lines)
 
 
@@ -363,18 +390,25 @@ TOOL_DECLARATIONS = [
     {
         "name": "screen_process",
         "description": (
-            "Captures the screen or webcam image and lets you analyze it. "
-            "MUST be called when user asks what is on screen, what you see, "
-            "look at camera, analyze my screen, etc. "
+            "Captures the screen, webcam, whiteboard, or hardware document scanner image and lets you analyze it. "
+            "MUST be called when user asks what is on screen, what you see, look at camera, "
+            "scan a document/paper from the hardware scanner, or read/explain a scanned page. "
             "You have NO visual ability without this tool. "
-            "After the image is captured it is sent directly to you — describe what you see and answer the user's question. "
+            "After the image is captured it is sent directly to you — describe/read what you see and answer the user's question. "
             "When using camera: the live view stays open until user says close it or calls close_camera."
         ),
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "angle": {"type": "STRING", "description": "'screen' to capture display, 'camera' for webcam. Default: 'screen'"},
-                "text":  {"type": "STRING", "description": "The question or instruction about the captured image"}
+                "angle": {
+                    "type": "STRING",
+                    "description": (
+                        "'screen' to capture display, 'camera' for webcam, 'whiteboard' for whiteboard, "
+                        "'scanner' to scan & read from the connected hardware document scanner, or "
+                        "'last_scan' to read the document just scanned in Smart Learning. Default: 'screen'"
+                    ),
+                },
+                "text":  {"type": "STRING", "description": "The question or instruction about the captured/scanned image"}
             },
             "required": ["text"]
         }
@@ -551,7 +585,7 @@ def _keep_context_of(exc: BaseException) -> bool:
 class ShavisLive:
     def __init__(self, ui: ShavisUI):
         self.ui             = ui
-        self._asst_name     = "JARVI    S"   # updated each session from config
+        self._asst_name     = "SHAVIS"   # updated each session from config
         self.session              = None
         self.audio_in_queue       = None
         self.out_queue            = None
@@ -575,6 +609,8 @@ class ShavisLive:
         self._ptt                  = None    # core.hotkey.PushToTalk
         self._out_level            = 0.0     # level of the audio being played right now
         self._echo                 = EchoGuard()
+        self._mic_proc             = MicProcessor(**get_mic_profile())
+        self._mic_test_paused      = False
         # `stream.write()` returns when the buffer accepts the audio, not when the
         # speaker has finished with it, so sound is still in the room after the
         # speaking flag drops. Streaming the microphone during that gap is how an
@@ -594,6 +630,8 @@ class ShavisLive:
         self.ui.on_interrupt      = self.interrupt
         self.ui.on_voice_change   = self._on_voice_change     # voice picker → rebuild session
         self.ui.on_audio_device_change = self._on_audio_device_change
+        self.ui.on_mic_dsp_change = self._on_mic_dsp_change
+        self.ui.on_mic_test_pause = self._set_mic_test_pause
         self._reconnect_event: asyncio.Event | None = None
         self._reconnect_keep = True   # False → next rebuild drops the resumption handle
 
@@ -618,7 +656,10 @@ class ShavisLive:
         self._sys_monitor      = SystemMonitor()  # persistent cooldown state
         self._proactive        = ProactiveEngine()
         self._last_user_speech = time.monotonic()  # updated on every user utterance
-        self._session_log: list[str] = []          # conversation turns for end-of-session summary
+        self._session_log: list[str] = []          # rolling conversation turns for recovery & summary
+        self._reconnect_preserve_awake = False     # preserves awake state across transient reconnects
+        self._go_away_pending          = False     # True once server GoAway is received
+        self._connected_at             = 0.0       # monotonic timestamp of current Live connect
 
         self._enhanced_live = True  # proactive audio; auto-disabled if the server rejects it
         self._tuned_live    = True  # turn-taking / media / thinking knobs; same fallback
@@ -712,7 +753,12 @@ class ShavisLive:
         self._awake = False
         self.set_speaking(False)
         self.ui.set_state("SLEEPING")
-        self.ui.write_log(f"SYS: Sleeping — {reason}. Say 'Hey Shavis' to wake me.")
+        hint = (
+            "Say 'Hey Shavis', click WAKE NOW, or type a message."
+            if self._wake_enabled
+            else "Click WAKE NOW or type a message to wake me."
+        )
+        self.ui.write_log(f"SYS: Sleeping — {reason}. {hint}")
 
     async def _run_sleep_watch(self) -> None:
         """Auto-sleep after the configured silence window (wake-word mode only)."""
@@ -748,12 +794,10 @@ class ShavisLive:
 
     def _ui_wake_manual(self) -> None:
         """Manual sleep/wake button in the UI."""
-        if not self._wake_enabled:
-            return
         if self._awake:
-            self.sleep(reason="you tapped sleep")
+            self.sleep(reason="Wake button")
         else:
-            self.wake(reason="you tapped wake")
+            self.wake(reason="Wake button")
 
     def _ui_wake_install(self) -> tuple[bool, str]:
         """Download openwakeword + the model (runs in a UI worker thread)."""
@@ -815,11 +859,27 @@ class ShavisLive:
         voice is a deliberate, rare act; losing it on a dropped packet was not."""
         self.request_reconnect(keep_context=False, reason="new voice")
 
+    def _on_mic_dsp_change(self, profile: dict):
+        """Apply Mic Boost / Noise Gate / AGC / HPF changes live without dropping the session."""
+        try:
+            self._mic_proc.update_settings(**(profile or {}))
+        except Exception as e:
+            print(f"[MicDSP] update error: {e}")
+
+    def _set_mic_test_pause(self, paused: bool):
+        """Pause/resume streaming mic callback while Audio Calibration Studio probes hardware."""
+        self._mic_test_paused = bool(paused)
+
     def _on_audio_device_change(self):
         """Microphone or speaker changed. Both streams are opened inside the
         session TaskGroup, so they can only be re-opened by rebuilding it —
         but the conversation is kept, which is the whole reason resumption
         landed before this feature did."""
+        try:
+            self._mic_proc.update_settings(**get_mic_profile())
+            self._mic_proc.reset_state()
+        except Exception:
+            pass
         self.request_reconnect(keep_context=True, reason="audio device")
 
     async def _watch_reconnect(self):
@@ -852,12 +912,12 @@ class ShavisLive:
     def _on_text_command(self, text: str):
         if not self._loop or not self.session:
             return
-        # Respect wake-word sleep: a typed command must not be answered while
-        # asleep either (the sleep gate is not just for the mic). Wake first with
-        # "Hey Shavis" or the WAKE NOW button.
-        if self._wake_enabled and not self._awake:
-            self.ui.write_log("SYS: I'm asleep — say 'Hey Shavis' or tap WAKE NOW first.")
-            return
+        # Typing a message directly should always wake SHAVIS and answer right away.
+        if not self._awake:
+            self.wake(reason="text message")
+        else:
+            self._last_user_speech = time.monotonic()
+        self._append_session_log(f"User: {str(text or '').strip()[:400]}")
         asyncio.run_coroutine_threadsafe(
             self.session.send_client_content(
                 turns={"role": "user", "parts": [{"text": text}]},
@@ -968,7 +1028,7 @@ class ShavisLive:
     def speak_error(self, tool_name: str, error: str):
         short = str(error)[:120]
         self.ui.write_log(f"ERR: {tool_name} — {short}")
-        self.speak(f"Sir, {tool_name} encountered an error. {short}")
+        self.speak(f"{tool_name} ran into an issue: {short}")
 
     def _build_config(self) -> types.LiveConnectConfig:
         from datetime import datetime
@@ -1036,6 +1096,19 @@ class ShavisLive:
         parts = [time_ctx, identity_ctx]
         if mem_str:
             parts.append(mem_str)
+        if (
+            self._resume_handle is None
+            and self._session_log
+            and getattr(self, "_reconnect_keep", True)
+        ):
+            recap = "\n".join(self._session_log[-16:])
+            parts.append(
+                "[ACTIVE SESSION CONTEXT — SEAMLESS CONTINUATION]\n"
+                "The live transport refreshed after a brief connection interruption. "
+                "Continue the conversation naturally from these recent turns without "
+                "re-greeting or mentioning the reconnection unless the user asks:\n"
+                f"{recap}\n\n"
+            )
         parts.append(sys_prompt)
 
         cfg = dict(
@@ -1136,7 +1209,8 @@ class ShavisLive:
         args = dict(fc.args or {})
 
         print(f"[SHAVIS] 🔧 {name}  {args}")
-        self.ui.set_state("THINKING")
+        if not getattr(self, "_is_speaking", False):
+            self.ui.set_state("THINKING")
 
 
         if name == "save_memory":
@@ -1184,34 +1258,42 @@ class ShavisLive:
                 else:
                     self._vision_busy      = True
                     self._vision_last_time = _now
-                    angle     = args.get("angle", "screen").lower()
+                    angle     = args.get("angle", "screen").lower().strip()
                     user_text = args.get("text", "What do you see?")
-                    if angle == "camera":
-                        img_b, mime_t = await loop.run_in_executor(None, _capture_camera)
-                        self.ui.start_camera_stream()
-                        self._vision_cam_active = True
-                        print(f"[Vision] 📷 Camera: {len(img_b):,} bytes")
-                        _stall = "camera"
-                    elif angle == "whiteboard":
-                        img_b, mime_t = await loop.run_in_executor(None, _capture_whiteboard)
-                        print(f"[Vision] 📝 Whiteboard: {len(img_b):,} bytes")
-                        _stall = "whiteboard"
-                    else:
-                        img_b, mime_t = await loop.run_in_executor(None, _capture_screen)
-                        print(f"[Vision] 🖥️  Screen: {len(img_b):,} bytes")
-                        _stall = "screen"
-                    self._pending_vision = (img_b, mime_t, user_text, angle)
-                    # The image is attached to this same exchange, so there is
-                    # nothing to stall for and nothing to announce. Asking for an
-                    # acknowledgement here is what produced two spoken answers —
-                    # the model filled that turn by answering the question from
-                    # imagination, then answered it again once it could see.
-                    result = (
-                        f"[VISION_ACTIVE] {_stall.capitalize()} captured and attached to this "
-                        f"same exchange. Do not acknowledge and do not answer yet — the image "
-                        f"is arriving with this result. Reply once, from what you actually see "
-                        f"in it."
-                    )
+                    try:
+                        if angle == "camera":
+                            img_b, mime_t = await loop.run_in_executor(None, _capture_camera)
+                            self.ui.start_camera_stream()
+                            self._vision_cam_active = True
+                            print(f"[Vision] 📷 Camera: {len(img_b):,} bytes")
+                            _stall = "camera"
+                        elif angle == "whiteboard":
+                            img_b, mime_t = await loop.run_in_executor(None, _capture_whiteboard)
+                            print(f"[Vision] 📝 Whiteboard: {len(img_b):,} bytes")
+                            _stall = "whiteboard"
+                        elif angle in ("scanner", "scan", "last_scan"):
+                            img_b, mime_t = await loop.run_in_executor(
+                                None, _capture_scanner, angle == "last_scan"
+                            )
+                            self.ui.show_camera_frame(img_b)
+                            print(f"[Vision] 🖨️  Scanner ({angle}): {len(img_b):,} bytes")
+                            _stall = "hardware scanner"
+                        else:
+                            img_b, mime_t = await loop.run_in_executor(None, _capture_screen)
+                            print(f"[Vision] 🖥️  Screen: {len(img_b):,} bytes")
+                            _stall = "screen"
+                        self._pending_vision = (img_b, mime_t, user_text, angle)
+                        result = (
+                            f"[VISION_ACTIVE] {_stall.capitalize()} captured and attached to this "
+                            f"same exchange. Do not acknowledge and do not answer yet — the image "
+                            f"is arriving with this result. Reply once, from what you actually see "
+                            f"or read in it."
+                        )
+                    except Exception as _ve:
+                        self._vision_busy = False
+                        self._vision_cam_active = False
+                        print(f"[Vision] ⚠️ Capture failed ({angle}): {_ve}")
+                        result = f"Vision capture failed for '{angle}': {_ve}"
 
             elif name == "close_camera":
                 self.ui.stop_camera_stream()
@@ -1237,7 +1319,7 @@ class ShavisLive:
             elif name == "shutdown_shavis":
                 self.ui.write_log("SYS: Shutdown requested.")
                 async def _do_shutdown():
-                    await self._save_session_summary()
+                    await self._save_session_summary(clear_log=True)
                     if self.session:
                         try:
                             await self.session.send_client_content(
@@ -1323,6 +1405,10 @@ class ShavisLive:
         loop = asyncio.get_event_loop()
 
         def callback(indata, frames, time_info, status):
+            if self._mic_test_paused:
+                return
+            proc_pcm = self._mic_proc.process(indata, SEND_SAMPLE_RATE)
+
             # ── Wake-word gate ───────────────────────────────────────────────
             # While asleep, the mic audio NEVER goes to Gemini (nothing is
             # streamed, so SHAVIS can't respond to speech not addressed to it and
@@ -1330,10 +1416,11 @@ class ShavisLive:
             # detector, which runs its model in ITS OWN thread — the cost here is
             # only a queue push, so the audio path is never slowed. When wake word
             # is off (default) or we're awake, this is a single boolean check.
-            if self._wake_enabled and not self._awake:
-                det = self._wake_detector
-                if det is not None:
-                    det.feed(indata)
+            if not self._awake:
+                if self._wake_enabled:
+                    det = self._wake_detector
+                    if det is not None:
+                        det.feed(proc_pcm)
                 return
             with self._speaking_lock:
                 shavis_speaking = self._is_speaking
@@ -1367,7 +1454,7 @@ class ShavisLive:
             if self._tail_active():
                 try:
                     if not self._echo.is_user_speech(
-                            indata, SEND_SAMPLE_RATE, _pcm_level(indata)):
+                            proc_pcm, SEND_SAMPLE_RATE, _pcm_level(proc_pcm)):
                         return
                     self._tail_until = 0.0      # a real voice ends the tail early
                 except Exception:
@@ -1383,7 +1470,7 @@ class ShavisLive:
                 return
 
             if not self.ui.muted and not self._phone_active:
-                data = indata.tobytes()
+                data = proc_pcm.tobytes()
                 loop.call_soon_threadsafe(
                     self.out_queue.put_nowait,
                     {"data": data, "mime_type": "audio/pcm"}
@@ -1392,7 +1479,7 @@ class ShavisLive:
                 # the user's actual voice while listening. Purely cosmetic — any
                 # failure here must never disturb the mic.
                 try:
-                    self.ui.set_audio_level(_pcm_level(indata))
+                    self.ui.set_audio_level(_pcm_level(proc_pcm))
                 except Exception:
                     pass
 
@@ -1462,8 +1549,13 @@ class ShavisLive:
         # the user's own sentence, and a screenshot of this app — which has a
         # face in the middle of it — got read as a photo of the user. What the
         # label *means* is explained once, in the generated [SELF] block.
-        src = ("[IMAGE SOURCE: WEBCAM]" if angle == "camera"
-               else "[IMAGE SOURCE: SCREEN CAPTURE]")
+        _src_labels = {
+            "camera":     "[IMAGE SOURCE: WEBCAM]",
+            "whiteboard": "[IMAGE SOURCE: INTERACTIVE WHITEBOARD]",
+            "scanner":    "[IMAGE SOURCE: HARDWARE SCANNER — read and analyze the scanned page accurately]",
+            "last_scan":  "[IMAGE SOURCE: HARDWARE SCANNER — read and analyze the scanned page accurately]",
+        }
+        src = _src_labels.get(angle, "[IMAGE SOURCE: SCREEN CAPTURE]")
         await self.session.send_client_content(
             turns={"role": "user", "parts": [
                 {"inline_data": {"mime_type": mime_t, "data": b64}},
@@ -1486,21 +1578,20 @@ class ShavisLive:
         out_buf, in_buf = [], []
 
         try:
-            while True:
-                async for response in self.session.receive():
+            async for response in self.session.receive():
 
-                    # ── Session resumption ───────────────────────────────────
-                    # The server sends this periodically. `resumable` goes false
-                    # while a turn is mid-flight — replaying a handle from that
-                    # moment is what the flag exists to prevent — so only
-                    # resumable handles are kept. This is three lines and it is
-                    # the entire fix for "every reconnect forgets everything".
-                    _sru = getattr(response, "session_resumption_update", None)
-                    if _sru is not None:
-                        if getattr(_sru, "resumable", False) and getattr(_sru, "new_handle", None):
-                            if self._resume_handle is None:
-                                print("[SHAVIS] 🔗 Session resumption armed")
-                            self._resume_handle = _sru.new_handle
+                # ── Proactive GoAway rotation ────────────────────────────
+                if getattr(response, "go_away", None) is not None and not self._go_away_pending:
+                    self._go_away_pending = True
+                    print("[SHAVIS] 🔄 Server GoAway received — scheduling seamless refresh")
+
+                # ── Session resumption ───────────────────────────────────
+                _sru = getattr(response, "session_resumption_update", None)
+                if _sru is not None:
+                    if getattr(_sru, "resumable", False) and getattr(_sru, "new_handle", None):
+                        if self._resume_handle is None:
+                            print("[SHAVIS] 🔗 Session resumption armed")
+                        self._resume_handle = _sru.new_handle
 
                     if response.data:
                         if self._interrupted:
@@ -1558,7 +1649,7 @@ class ShavisLive:
                             if full_in:
                                 self._last_out_logged = ""   # new exchange
                                 self.ui.write_log(f"You: {full_in}")
-                                self._session_log.append(f"User: {full_in}")
+                                self._append_session_log(f"User: {full_in}")
                                 if self._dashboard:
                                     asyncio.create_task(self._dashboard.broadcast({
                                         "type": "log", "speaker": "user",
@@ -1577,7 +1668,7 @@ class ShavisLive:
                             if full_out:
                                 self._last_out_logged = full_out
                                 self.ui.write_log(f"{self._asst_name}: {full_out}")
-                                self._session_log.append(f"{self._asst_name}: {full_out}")
+                                self._append_session_log(f"{self._asst_name}: {full_out}")
                                 if self._dashboard:
                                     asyncio.create_task(self._dashboard.broadcast({
                                         "type": "log", "speaker": "shavis",
@@ -1595,6 +1686,10 @@ class ShavisLive:
                                     self.ui.stop_camera_stream()
                                 asyncio.create_task(_cam_close())
 
+                            if self._go_away_pending:
+                                self._go_away_pending = False
+                                self.request_reconnect(keep_context=True, reason="session refresh")
+
                     if response.tool_call:
                         fn_responses = []
                         for fc in response.tool_call.function_calls:
@@ -1605,6 +1700,12 @@ class ShavisLive:
                             function_responses=fn_responses
                         )
                         await self._flush_pending_vision()
+
+            # WebSocket closed cleanly (EOF) — unwind TaskGroup to reconnect smoothly.
+            print("[SHAVIS] 🔄 Receive stream ended — reconnecting cleanly")
+            raise _ReconnectSignal(keep_context=True)
+        except _ReconnectSignal:
+            raise
         except Exception as e:
             print(f"[SHAVIS] ❌ Recv: {e}")
             traceback.print_exc()
@@ -1667,6 +1768,16 @@ class ShavisLive:
                         and self._turn_done_event.is_set()
                         and self.audio_in_queue.empty()
                     ):
+                        # sounddevice.write() returns once the OS ring buffer
+                        # accepts the batch, often 0.4-1.2 s before the last
+                        # word finishes at the speaker. Hold SPEAKING until
+                        # `_play_cursor` catches up (bounded and interruptible)
+                        # so the avatar mouth finishes the sentence instead of
+                        # snapping shut mid-reply.
+                        rem = self._play_cursor - time.time() if self._play_cursor else 0.0
+                        if 0.02 < rem < 3.0 and not self._interrupted:
+                            continue
+                        self._play_cursor = 0.0
                         self.set_speaking(False)
                         self._turn_done_event.clear()
                     continue
@@ -1709,7 +1820,7 @@ class ShavisLive:
                     # batch starts a fresh stretch of speech, while further
                     # ahead than the buffer can hold means it has drifted.
                     now = time.time()
-                    horizon = self._out_latency + _CURSOR_SLACK
+                    horizon = max(1.25, self._out_latency + _CURSOR_SLACK + 0.85)
                     if not (now <= self._play_cursor <= now + horizon):
                         self._play_cursor = now + _FIRST_SOUND
                     at = self._play_cursor
@@ -1883,12 +1994,21 @@ class ShavisLive:
 
     # ── Session memory ──────────────────────────────────────────────────────────
 
-    async def _save_session_summary(self) -> None:
+    def _append_session_log(self, entry: str) -> None:
+        """Append a conversation turn while keeping a bounded rolling history in RAM."""
+        if not entry:
+            return
+        self._session_log.append(entry)
+        if len(self._session_log) > 40:
+            self._session_log = self._session_log[-40:]
+
+    async def _save_session_summary(self, clear_log: bool = False) -> None:
         """Summarise the current session in 1-2 sentences and save to long_term.json."""
-        log = self._session_log
+        log = list(self._session_log)
         if len(log) < 3:          # need at least one exchange to be worth saving
             return
-        self._session_log = []    # reset immediately so the next session starts clean
+        if clear_log:
+            self._session_log = []    # only clear on deliberate exit / session reset
 
         memory = load_memory()
         lang_entry = memory.get("identity", {}).get("language", {})
@@ -2087,9 +2207,16 @@ class ShavisLive:
         # cannot be opened at them.
         audio_devices.configure(SEND_SAMPLE_RATE, RECEIVE_SAMPLE_RATE)
 
-        # Enumerate audio devices off-thread. The settings drawer must never pay
-        # for host-API enumeration on the Qt thread.
+        # Enumerate audio devices and warm SQLite Skills FTS off-thread so overlays
+        # open instantaneously with zero UI stalls.
         audio_devices.prefetch()
+        def _warm_skills():
+            try:
+                from core.skill_engine import get_engine
+                get_engine()
+            except Exception:
+                pass
+        threading.Thread(target=_warm_skills, daemon=True, name="skills-warmup").start()
 
         # Start dashboard (optional — needs: pip install fastapi "uvicorn[standard]" cryptography)
         try:
@@ -2134,25 +2261,31 @@ class ShavisLive:
                     self._vision_busy          = False
                     self._vision_last_time     = 0.0
                     self._interrupted          = False
+                    self._go_away_pending      = False
+                    self._connected_at         = time.monotonic()
 
                     print("[SHAVIS] Connected.")
+                    self._reconnect_keep = True
                     if _resumed_with:
-                        # Say it plainly: the difference between "it reconnected"
-                        # and "it reconnected and still knows what we were doing"
-                        # is the whole point, and it is invisible otherwise.
                         self.ui.write_log("SYS: Reconnected — conversation restored.")
+                    elif self._session_log and getattr(self, "_reconnect_keep", True):
+                        self.ui.write_log("SYS: Reconnected — session context preserved.")
 
-                    # Wake word: if enabled, come up ASLEEP (mic gated, silent)
-                    # until the user says "Hey Shavis" or taps wake in the UI.
-                    if self._wake_enabled:
+                    # Preserve awake status across transient reconnects; only start asleep on cold launch
+                    preserve_awake = bool(self._reconnect_preserve_awake)
+                    self._reconnect_preserve_awake = False
+                    if self._wake_enabled and not preserve_awake:
                         self._ensure_wake_detector()
                         self._awake = False
                         self.ui.set_state("SLEEPING")
                         self.ui.write_log("SYS: SHAVIS online — sleeping. Say 'Hey Shavis' to wake me.")
                     else:
                         self._awake = True
+                        if self._wake_enabled:
+                            self._last_user_speech = time.monotonic()
                         self.ui.set_state("LISTENING")
-                        self.ui.write_log("SYS: SHAVIS online.")
+                        if not _resumed_with:
+                            self.ui.write_log("SYS: SHAVIS online.")
 
                     if self._dashboard:
                         await self._dashboard.broadcast({"type": "status", "state": "active"})
@@ -2205,14 +2338,17 @@ class ShavisLive:
                 # survive a reconnect would be the thing preventing one. Drop it
                 # once and let the next attempt start clean.
                 if _resumed_with and (
-                    "resum" in str(e).lower()
+                    (time.monotonic() - self._connected_at) < 12.0
+                    or "resum" in str(e).lower()
                     or "handle" in str(e).lower()
+                    or "1008" in str(e)
                     or "INVALID_ARGUMENT" in str(e)
                     or "NOT_FOUND" in str(e)
                 ):
-                    print("[SHAVIS] 🔗 Resumption handle rejected — starting a fresh session")
-                    self.ui.write_log("SYS: Could not restore the conversation — starting fresh.")
+                    print("[SHAVIS] 🔗 Resumption handle expired/rejected — reconnecting with context replay")
+                    self.ui.write_log("SYS: Refreshing connection with preserved context...")
                     self._resume_handle = None
+                    self._reconnect_keep = True
                     self._conn_backoff = 0
                     continue
 
@@ -2276,13 +2412,16 @@ class ShavisLive:
                 else:
                     self._conn_backoff = 3
             finally:
+                if self.session is not None:
+                    self._reconnect_preserve_awake = bool(self._awake)
                 self.session = None
-                # Only save if there was a real conversation (≥3 turns)
+                # Save persistent summary snapshot without wiping in-RAM _session_log
                 if len(self._session_log) >= 3:
-                    asyncio.create_task(self._save_session_summary())
+                    asyncio.create_task(self._save_session_summary(clear_log=False))
 
             self.set_speaking(False)
-            self.ui.set_state("SLEEPING")
+            if not self._reconnect_preserve_awake:
+                self.ui.set_state("SLEEPING")
 
             if self._dashboard:
                 await self._dashboard.broadcast({"type": "status", "state": "sleeping"})

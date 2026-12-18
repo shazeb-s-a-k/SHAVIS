@@ -74,7 +74,8 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
         # Launch UI HUD
         ui_script = Path(__file__).resolve().parent / "_focus_ui.py"
         if ui_script.exists():
-            subprocess.Popen([sys.executable, str(ui_script)], creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+            args = [sys.executable, "--run-script", str(ui_script)] if getattr(sys, "frozen", False) else [sys.executable, str(ui_script)]
+            subprocess.Popen(args, creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
 
         msg = f"Neural Focus protocol engaged for {minutes} minutes. Zero distractions mode active."
         if player:
@@ -105,6 +106,7 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
         # show_ui
         ui_script = Path(__file__).resolve().parent / "_focus_ui.py"
         if ui_script.exists():
-            subprocess.Popen([sys.executable, str(ui_script)], creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+            args = [sys.executable, "--run-script", str(ui_script)] if getattr(sys, "frozen", False) else [sys.executable, str(ui_script)]
+            subprocess.Popen(args, creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
             return "Opened Neural Focus HUD timer."
         return f"Focus status: {action}"

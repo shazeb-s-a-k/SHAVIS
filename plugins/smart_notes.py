@@ -82,7 +82,8 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
     elif action == "show_ui":
         ui_script = Path(__file__).resolve().parent / "_notes_ui.py"
         if ui_script.exists():
-            subprocess.Popen([sys.executable, str(ui_script)], creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+            args = [sys.executable, "--run-script", str(ui_script)] if getattr(sys, "frozen", False) else [sys.executable, str(ui_script)]
+            subprocess.Popen(args, creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
             msg = "Opened Smart Notes Cyber Dashboard."
         else:
             msg = f"You have {len(notes)} saved notes."

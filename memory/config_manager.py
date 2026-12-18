@@ -323,6 +323,79 @@ def save_output_device(name: str) -> None:
     _patch_config(output_device=(name or "").strip())
 
 
+DEFAULT_MIC_PROFILE: dict = {
+    "gain": 1.0,
+    "noise_gate": 0.0,
+    "agc_enabled": False,
+    "agc_target": 0.16,
+    "hpf_enabled": True,
+    "limiter_enabled": True,
+}
+
+
+def _normalize_mic_profile(raw: dict | None) -> dict:
+    p = dict(DEFAULT_MIC_PROFILE)
+    if isinstance(raw, dict):
+        if "gain" in raw:
+            try:
+                p["gain"] = max(0.25, min(12.0, float(raw["gain"])))
+            except (TypeError, ValueError):
+                pass
+        if "noise_gate" in raw:
+            try:
+                p["noise_gate"] = max(0.0, min(0.15, float(raw["noise_gate"])))
+            except (TypeError, ValueError):
+                pass
+        if "agc_enabled" in raw:
+            p["agc_enabled"] = bool(raw["agc_enabled"])
+        if "agc_target" in raw:
+            try:
+                p["agc_target"] = max(0.05, min(0.40, float(raw["agc_target"])))
+            except (TypeError, ValueError):
+                pass
+        if "hpf_enabled" in raw:
+            p["hpf_enabled"] = bool(raw["hpf_enabled"])
+        if "limiter_enabled" in raw:
+            p["limiter_enabled"] = bool(raw["limiter_enabled"])
+    return p
+
+
+def get_mic_profile(device_name: str | None = None) -> dict:
+    """Return stored DSP profile (boost, gate, AGC, HPF) for `device_name`,
+    falling back to global `mic_dsp` or `DEFAULT_MIC_PROFILE`."""
+    data = load_api_keys()
+    dev = (get_input_device() if device_name is None else device_name).strip()
+    key = dev or "__default__"
+    profiles = data.get("mic_profiles")
+    if isinstance(profiles, dict) and key in profiles and isinstance(profiles[key], dict):
+        return _normalize_mic_profile(profiles[key])
+    if device_name is None and isinstance(data.get("mic_dsp"), dict):
+        return _normalize_mic_profile(data["mic_dsp"])
+    return dict(DEFAULT_MIC_PROFILE)
+
+
+def save_mic_profile(profile: dict, device_name: str | None = None) -> dict:
+    """Persist calibrated DSP settings per-microphone AND as the active `mic_dsp`."""
+    norm = _normalize_mic_profile(profile)
+    ensure_config_dir()
+    data: dict = {}
+    if CONFIG_FILE.exists():
+        try:
+            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            data = {}
+    dev = (data.get("input_device", "") if device_name is None else device_name).strip()
+    key = dev or "__default__"
+    profiles = data.get("mic_profiles")
+    if not isinstance(profiles, dict):
+        profiles = {}
+    profiles[key] = norm
+    data["mic_profiles"] = profiles
+    data["mic_dsp"] = norm
+    CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
+    return norm
+
+
 def get_plugin_enabled(plugin_name: str) -> bool:
     """Plugins are enabled by default the moment they're discovered (opt-out model)."""
     return load_api_keys().get("plugins_enabled", {}).get(plugin_name, True)

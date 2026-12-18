@@ -1,4 +1,5 @@
 import os
+import sys
 import json
 import subprocess
 from pathlib import Path
@@ -65,7 +66,8 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
             except Exception:
                 pass
         if not is_running:
-            subprocess.Popen(["python", str(UI_SCRIPT)], creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+            args = [sys.executable, "--run-script", str(UI_SCRIPT)] if getattr(sys, "frozen", False) else [sys.executable, str(UI_SCRIPT)]
+            subprocess.Popen(args, creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
         return "Whiteboard opened successfully. You can now use the read action to see what's on it."
 
     elif action == "draw_shape":

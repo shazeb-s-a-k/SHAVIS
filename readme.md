@@ -1,80 +1,36 @@
-# ⚙️ SHAVIS
-### The Ultimate Cross-Platform Personal AI Assistant — By Shazeb Anwar Khan
+# ⚙️ S.H.A.V.I.S. — Super Intelligence
+### Real-Time Cross-Platform Voice & Vision AI Assistant — By Shazeb Anwar Khan
 
-A real-time voice AI that can hear, see, speak, and control your computer — on any OS. Supports Windows, macOS, and Linux. Built on the Gemini Live API for native audio streaming, delivering zero subscriptions and total digital autonomy.
+A real-time voice & vision AI assistant that can hear, see, scan, speak, and control your computer — on Windows, macOS, and Linux. Powered by the Gemini Live API for native audio streaming, an articulated 3D holographic avatar, a 3,700+ skill store, and 30 modular plugins with zero subscriptions.
 
 ---
 
 ## ✨ Overview
 
-**SHAVIS is the release where SHAVIS gets a face.** A holographic head sits at the centre of the HUD and **speaks your assistant's words with real lip-sync** — not a jaw flapping to the volume meter, but actual mouth shapes: lips closing on *m*, *b*, *p*, spreading on *i*, rounding on *u*. Brows ride the sentence, the eyes flick between fixation points, and it blinks. Turn the sound down and you can follow roughly what it just said.
+**SHAVIS SI (Super Intelligence)** brings together a responsive, low-latency voice engine, a real-time **Three.js 3D Avatar** (`core/my avatar final.glb` with articulated jaw/teeth/tongue lip-sync and automatic `HoloAvatar` software fallback), an obsidian-glass **Multi-Theme HUD**, and an integrated **Skill Store (3,700+ workflows)** that SHAVIS can search and install for you by voice.
 
-It ships as **zero extra dependencies and one 25 KB asset**. The face is real measured human geometry; everything else — the skull, the rig, the lighting — is generated at startup and drawn in software, so it looks identical on a gaming rig and a 2013 laptop, with no GPU driver in the loop.
-
-The face is also the fastest status indicator in the app: it looks away while thinking, meets your eyes while listening, and lets its lids fall while asleep.
-
-Underneath, SHAVIS rebuilt how the assistant knows itself — what it is, what machine it runs on, what it can do and, new, **what it cannot do** — all assembled from the live system at session start rather than written into a prompt that goes stale.
-
-It's not just an assistant — it's an extension of your digital life.
+On top of voice conversation, SHAVIS sees your **Screen**, **Webcam**, **Whiteboard**, and **Hardware Document Scanner** (`WIA`), monitors **CPU / RAM / Network / GPU / Temperature** across **AMD, Intel, and NVIDIA** hardware, and preserves your active session context seamlessly across live transport refreshes.
 
 ---
 
-## 🚀 Capabilities
+## 🚀 Key Capabilities
 
-### Core Features
+### Core Intelligence & Avatar
 | Feature | Description |
 |---|---|
-| 🧑‍🎤 Holographic Avatar | An animated human head in the HUD — real facial geometry, lit and drawn in software, no GPU or extra packages |
-| 👄 Real Lip-Sync | ~50 mouth shapes a second from the audio's formants **and** the transcript — closures, spreads and rounds, not a volume meter |
-| 🌍 Language-Free Mouth | Articulation is derived by Unicode reduction, so Latin, Cyrillic and Greek scripts all work from one rule set — and scripts that hide pronunciation fall back cleanly |
-| 🙂 Facial Acting | Brows track the phrase, gaze saccades between fixations, natural blinking, a small nod on stressed syllables |
-| 😐 Face as Status | Looks away while thinking, meets your eyes while listening, lids fall while asleep, glances down at new content |
-| 🎚️ Push-to-Talk | Hold **Ctrl+Space** and the mic opens — closed the rest of the time. Truly global on Windows, window-scoped elsewhere |
-| 🔇 Self-Echo Guard | Never answers its own last sentence: the tail of its own voice is recognised and dropped without muting you |
-| 🪪 Runtime Self-Knowledge | Name, OS, abilities **and limits** are generated from the live system each session — rename it or add a plugin and it knows |
-| 🎙️ Wake Word | Local **"Hey Shavis"** detection — sleeps until called, auto-sleeps after 2 min of silence, and never streams audio while asleep |
-| ⚡ Instant Acknowledgment | Speaks a short, context-aware reply in **your language** the instant a longer task starts — no more silent waiting |
-| 🚀 Faster Live Engine | Runs on **Gemini 3.1 Flash Live** — roughly 2× faster time-to-first-word than the previous model |
-| 🧩 Self-Describing Skills | Actions and plugins share one shape (`TOOL` / `PLUGIN` dict + `run()`), auto-discovered at launch — adding a skill is a single file |
-| 🧠 Recallable Memory | No size limit and nothing silently forgotten — the prompt carries what fits, the rest is looked up on demand from a local search |
-| 👁️ Memory Panel | See every fact SHAVIS has stored about you, when it learned it, and delete any of it in one click |
-| ↩️ Undo | Take back what the assistant did — files it moved, renamed, created or wrote, and settings it changed |
-| ⚠️ Real Confirmation | Shutdown, restart and WiFi wait for a button **you** press — the model cannot confirm its own irreversible actions |
-| 🎧 Audio Device Picker | Choose the microphone and speakers by name, filtered to the short list your OS shows — and measured, so every entry actually works |
-| 🔗 Session Continuity | A dropped connection, a voice change or a device change no longer wipes the conversation |
-| 🧩 Plugin System | Drop a single `.py` file into `plugins/` — SHAVIS learns a new skill on next launch |
-| 🎙️ Real-time Voice | Ultra-low latency conversation in any language via Gemini Live API |
-| 🎨 Live Theming | Recolour the entire HUD from a hue wheel or hex — the avatar retints with it |
-| 〰️ Reactive HUD | Waveform pulses to real audio — your mic while listening, SHAVIS while speaking |
-| 🎙️ Voice Picker | Choose from 5 native Gemini voices and switch live from the UI — no restart |
-| ♾️ Unlimited Sessions | Sliding-window context compression — one conversation can last for hours |
-| 🖥️ System Control | Launch apps, adjust volume/brightness, WiFi, shortcuts, power — all by voice |
-| 🧩 Autonomous Tasks | High-level planning for complex multi-step goals via agent mode |
-| 👁️ Visual Awareness | Screen capture and webcam vision piped into your main Gemini session, labelled by source |
-| 🧠 Persistent Memory | Deeply remembers projects, preferences, and personal context across sessions |
-| ⌨️ Hybrid Input | Seamlessly switch between keyboard typing and voice commands |
-| 🌅 Morning Briefing | On first boot: greets you, reads the time, recaps yesterday, and fetches live news |
-| 🔔 Proactive 2.0 | Time-aware, context-aware check-ins — knows the time of day, your projects, and what you've been discussing |
-| 🗓️ Session Memory | Summarises each conversation and mentions it naturally next morning — consumed after use, never repeats |
-| 👁️‍🗨️ Background Monitoring | User-configured topic watching — checks for new headlines once a day and alerts naturally |
-| 📊 Hardware Monitoring | Continuous CPU, RAM, GPU and temperature telemetry with localized voice alerts |
-| 🌤️ Weather Report | Live weather data for your city, personalized from memory |
-| 🗺️ Dynamic Content Panel | Scrollable display layer beneath the HUD that renders web results, news, and search data |
-| 🔍 Multi-Mode Web Search | `news` / `research` / `price` / `compare` / `search` — Gemini Grounded first, DDG fallback |
-| ⏰ Smart Reminders | OS-native scheduled notifications (Windows Task Scheduler / macOS LaunchAgent / Linux systemd) |
-| ✈️ Flight Finder | Live flight price and availability lookup |
-| 🎮 Game Updater | Checks and triggers game updates on Steam and Epic Games on demand |
-| 📂 File Processor | Read, summarize, and answer questions about local files |
-| 💻 Code Helper | Inline code review, debugging, and generation |
-| 🌐 Browser Control | Open URLs, navigate tabs, and interact with the browser by voice |
-| 📨 Send Message | Compose and send messages through WhatsApp, Telegram, and more |
-| 🎬 YouTube Control | Search, play, and control YouTube playback by voice |
-| 🖱️ Desktop Control | Taskbar, window management, and desktop-level operations |
-| 🧑‍💻 Silent Language Memory | Detects spoken language on first use — all future sessions adapt automatically |
-| 📱 Remote Dashboard | Control the assistant from your phone via QR code pairing |
-| ⚡ Auto-Start on Boot | Registers with the OS startup system (registry / LaunchAgent / .desktop) |
-| 📋 Clipboard Intelligence | Copy any text → floating panel with Translate / Summarise / Explain / Fix |
-| 🪪 Assistant Customization | Change the assistant name, your name, voice, and colour from the UI — takes effect immediately |
+| 🧑‍🎤 **3D Three.js Avatar** | Articulated 3D GLB head (`core/avatar_viewer.html`) with studio ACES Filmic lighting, blinking, posture sway, and automatic software `HoloAvatar` fallback |
+| 👄 **Real Lip-Sync** | ~50 mouth shapes/sec combining audio formants **and** transcript phonemes (`/m,b,p/` closures, spreads, rounds) synced to actual audio playback delay |
+| 🔥 **Skill Store (3.7K+)** | Press **`Ctrl+Shift+S`** or ask by voice to browse, search (`SQLite FTS5`), and install 3,700+ viral & open-source skills (Job Hunter, Lead Finder, Git Dev Copilot, etc.) |
+| 🧩 **30 Modular Plugins** | Auto-discovered drop-in `.py` plugins covering productivity, PC optimization, networking, notes, tasks, focus timers, budget, Smart Learning, and Whiteboard |
+| 🎙️ **Wake Word & Manual Wake** | Local `"Hey Shavis"` wake detection (`openwakeword`) + instant **Wake Now** button, text-command auto-wake, and optional **Push-to-Talk (`Ctrl+Space`)** |
+| 🎛️ **Mic DSP & Calibration** | Real-time Mic Boost, Noise Gate, AGC, and High-Pass Filter studio (`Audio & Mic Studio`) for noisy rooms or low-gain webcam mics |
+| 📊 **Cross-Vendor Telemetry** | Live CPU, RAM, Network, **GPU %** (NVIDIA NVML + Windows PDH `\GPU Engine` for AMD/Intel/NVIDIA + AMD ADL) & **Temperature** (psutil / Thermal Zone / WMI / GPU temp) |
+| 🖨️ **Voice Hardware Scanner** | Say *"scan this document"* or *"read what I just scanned"* — SHAVIS triggers WIA flatbed/dialog capture and reads/solves/summarizes pages just like webcam vision |
+| 👁️ **Screen, Webcam & Board** | Single-frame visual analysis (`screen`, `camera`, `whiteboard`, `scanner`, `last_scan`) piped directly into the Gemini Live session |
+| 🔗 **Resilient Continuity** | Rolling session context recovery + server `session_resumption` + `SlidingWindow` compression + proactive `go_away` reconnect + awake-state preservation |
+| ⚡ **Command Palette & Themes** | Spotlight launcher (**`Ctrl+K`**), Obsidian SI theme engine (**`Ctrl+T`**), top mode bar, and scrollable Plugin Manager (`Plugins (30)`) |
+| ↩️ **Undo & Real Confirmation** | Reversible file/settings `undo` stack + human-clicked HUD confirmation banner for irreversible power/Wi-Fi actions |
+| 📱 **Remote Phone Dashboard** | Encrypted local web/phone remote companion via QR code pairing |
 
 ---
 
@@ -270,50 +226,62 @@ It is held in memory only, deliberately: writing it to disk would make a fresh l
 | **LIV** | Holographic avatar · viseme lip-sync · facial acting · face-as-status · push-to-talk · self-echo guard · runtime self-knowledge & limits |
 | *shared* | The last five above also shipped to LIII, LIV and LV at the same time — moving up a SHAVIS never loses them |
 | **LV+** | Interrupt by voice · conversation history · plugin files: email · quiz mode · calendar · home assistant · 3D-printer |
-| **BETA** | ⚡ Spotlight Command Palette (`Ctrl+K`) · 🎨 5-Theme Cyberpunk Engine (`Ctrl+T`) · 19 Advanced Plugins · Quick Tools Dock · Quick Action Prompt Chips |
+| **SI (`v2.1`)** | **3D Three.js Avatar** · **3.7K+ Skills Hub (`Ctrl+Shift+S`)** · **30 Plugins** · **Mic DSP Studio** · **AMD/Intel/NVIDIA Telemetry** · **Voice Scanner** · **Windows Installer (`SHAVIS-Setup-x64.exe`)** |
 
 ---
 
-## 🧩 Shavis Beta Advanced Plugin Suite (19 Plugins)
+## 🧩 SHAVIS Plugin Suite (30 Plugins)
 
-SHAVIS Beta features an auto-discovering, modular plugin architecture in `plugins/`:
+SHAVIS features an auto-discovering, modular plugin architecture in `plugins/`:
 
 | Plugin | Trigger Examples | Description |
 | :--- | :--- | :--- |
+| 🔥 **Skills Hub** | *"Open skill store"*, *"Install job search skill"* | Search, inspect, and install 3,700+ bundled & community skills live via UI or voice (`Ctrl+Shift+S`). |
 | 🚀 **System Optimizer** | *"Optimize PC"*, *"Flush DNS"*, *"Boost RAM"* | Trims standby memory, flushes DNS cache, and purges temporary files safely. |
-| 📋 **Smart Clipboard** | *"Show clipboard"*, *"Format as JSON"*, *"Clipboard history"* | History management, text formatting, and standalone floating Cyberpunk clipboard HUD. |
-| ⏱ **Neural Focus** | *"Start focus mode"*, *"Pomodoro 25m"*, *"Focus time left"* | Distraction-free sprint timer with floating glowing HUD countdown widget. |
+| 📋 **Smart Clipboard** | *"Show clipboard"*, *"Format as JSON"*, *"Clipboard history"* | History management, text formatting, and floating Cyberpunk clipboard HUD. |
+| ⏱ **Neural Focus** | *"Start focus mode"*, *"Pomodoro 25m"*, *"Focus time left"* | Distraction-free sprint timer with glowing HUD countdown widget. |
 | 📝 **Smart Notes** | *"Take a note"*, *"Read my notes"*, *"Search notes"* | Voice/text scratchpad with categorization, keyword search, and dedicated Cyber Deck UI. |
-| 🎨 **Whiteboard** | *"Open whiteboard"*, *"Sketch this idea"* | Interactive drawing and diagramming canvas with image export. |
-| 🧠 **Smart Learning** | *"Open learning dashboard"*, *"Flashcards"* | Spaced repetition active recall system with PDF/notes ingestion. |
+| 🎨 **Whiteboard** | *"Open whiteboard"*, *"Sketch this idea"* | Interactive drawing and diagramming canvas with vision snapshot support. |
+| 🧠 **Smart Learning** | *"Open learning dashboard"*, *"Read what I scanned"* | PDF viewer, highlight extraction, WIA Hardware Scanner, and interactive AI teaching engine. |
+| 💼 **Job Hunter** | *"Search remote Python jobs"*, *"Track application"* | Multi-board job discovery and application workflow helper. |
+| 📞 **Lead Finder** | *"Find local business leads"*, *"Extract contact info"* | Business directory & public contact lead discovery workflow. |
+| 🔬 **Deep Research** | *"Run deep research on ..."* | Structured multi-source research dossier synthesis. |
+| 💰 **Expense Budget** | *"Log 450rs lunch"*, *"Show budget HUD"* | Personal income/expense tracking with interactive visual ledger. |
+| ✅ **Task Board** | *"Add high priority task"*, *"Show task board"* | Priority Kanban/task tracker with floating HUD overlay. |
+| 📅 **Daily Planner** | *"Plan my day"*, *"Add schedule block"* | Time-blocked daily planner and routine organizer. |
+| 🛠️ **Git Dev Copilot** | *"Check git status"*, *"Summarize diff"* | Repository inspection, commit workflow, and code helper. |
+| 🛡️ **Process Guard** | *"Check suspicious processes"*, *"Audit top CPU apps"* | Live process inspection and resource hog detection. |
+| 🎵 **Media Controller** | *"Play/pause media"*, *"Next track"* | Global OS media playback and volume control. |
+| 🔐 **Secret Keygen** | *"Generate strong password"*, *"Create API secret"* | Cryptographically secure password/token generator. |
+| 🎙️ **Audio Studio** | *"Open mic studio"*, *"Test microphone"* | Mic boost, noise gate, AGC, and device calibration tools. |
 | 📡 **Network Radar** | *"Check ping"*, *"What is my IP"*, *"Scan listening ports"* | Latency test, local & public IP detection, and active listening port scanner. |
-| 💰 **Crypto & Forex** | *"Bitcoin price"*, *"How much is Solana"*, *"Convert USD to EUR"* | Real-time cryptocurrency market tracker and currency exchange telemetry. |
+| 💹 **Crypto & Forex** | *"Bitcoin price"*, *"How much is Solana"*, *"Convert USD to EUR"* | Real-time cryptocurrency market tracker and currency exchange telemetry. |
 | 📊 **Hardware Specs** | *"System specs"*, *"Hardware diagnostic report"* | Full telemetry audit: CPU model/cores, RAM usage, GPU, disks, and OS build. |
 | 📱 **QR Generator** | *"Generate QR code"*, *"Make WiFi QR"* | Encodes links, text, or Wi-Fi keys into high-contrast QR codes with instant viewer. |
-| 🔍 **Vision OCR** | *"Read my screen"*, *"Extract screen text"* | Native Windows OCR screen scraper that copies visible text tokens directly to clipboard. |
-| 💻 **Code Runner** | *"Run python code"*, *"Calculate math"* | Isolated Python execution sandbox for quick scripts, calculations, and data transforms. |
-| ⚡ **Quick Automation**| *"Enable dev mode"*, *"Clean my desktop"*, *"Gaming mode"* | One-click workflow routines (launches IDE, archives desktop clutter, optimizes profiles). |
-| 🌐 **Time Warp** | *"Time in Tokyo"*, *"What time in New York"*, *"World clock"* | Global time zone converter, world clocks, and time difference calculator. |
-| 📄 **Document Review** | *"Review this contract"*, *"Explain policy"* | Summarizes agreements and legal policies in plain, structured English. |
+| 🔍 **Vision OCR** | *"Read my screen"*, *"Extract screen text"* | Native Windows OCR screen scraper that copies visible text directly to clipboard. |
+| 💻 **Code Runner** | *"Run python code"*, *"Calculate math"* | Isolated Python execution sandbox for quick scripts and calculations. |
+| ⚡ **Quick Automation**| *"Enable dev mode"*, *"Clean my desktop"*, *"Gaming mode"* | One-click workflow routines for development, cleanup, and gaming profiles. |
+| 🌐 **Time Warp** | *"Time in Tokyo"*, *"What time in New York"*, *"World clock"* | Global time zone converter and world clocks. |
+| 📄 **Document Review** | *"Review this contract"*, *"Explain policy"* | Summarizes agreements and legal policies in plain, structured language. |
 | ❓ **Quiz Mode** | *"Quiz me on Python"*, *"Test my history knowledge"* | Interactive multiple-choice quizzes with live scoring. |
 | 💬 **Chat Takeover** | *"Help me reply"*, *"Draft message"* | Context-aware messaging drafts and chat assistance. |
 | ✈️ **Telegram Remote**| *"Connect telegram"*, *"Telegram remote"* | Secure mobile control bridge over encrypted Telegram bot. |
-| 🧩 **Custom Template** | Drop new `.py` into `plugins/` | Single-file drop-in plugin template for infinite user extensibility. |
 
 ---
 
 ## ⚡ Quick Start
 
-### Option A: 1-Click Launch (Recommended for Windows)
-1. Double-click `setup.bat` (automatically provisions `.venv` and installs all dependencies).
-2. Double-click `start.bat` (launches SHAVIS holographic interface immediately).
+### Option A: Windows 1-Click Installer (`SHAVIS-Setup-x64.exe`) — Recommended
+1. Download **`SHAVIS-Setup-x64.exe`** from [GitHub Releases](https://github.com/shazeb-s-a-k/SHAVIS/releases).
+2. Run the installer — creates Start Menu & optional Desktop shortcuts, registers a clean uninstaller, and requires zero Python setup.
 
-### Option B: Standalone Windows Executable (.exe)
-Want to run SHAVIS as a standalone Windows application without installing Python?
-1. Download `SHAVIS.exe` or `SHAVIS-Windows-x64.zip` from [GitHub Releases](https://github.com/shazeb-s-a-k/SHAVIS/releases).
-2. Double-click `SHAVIS.exe` right in the main folder to launch immediately! Zero configuration or deep folder searching needed.
+### Option B: Portable Windows Bundle (`SHAVIS-Windows-x64.zip`)
+1. Download **`SHAVIS-Windows-x64.zip`** from [GitHub Releases](https://github.com/shazeb-s-a-k/SHAVIS/releases) and extract anywhere.
+2. Double-click **`SHAVIS.exe`** to run portably, or run the included **`setup.exe`** to install it onto your PC.
 
-### Option C: Manual CLI
+### Option C: Run From Source (Windows / macOS / Linux)
+1. Windows 1-Click: double-click `setup.bat`, then `start.bat` (or `SHAVIS.exe` if `dist/SHAVIS` is built).
+2. Manual CLI:
 ```bash
 git clone https://github.com/shazeb-s-a-k/SHAVIS.git
 cd SHAVIS
@@ -332,11 +300,11 @@ python main.py
 | Requirement | Details |
 | --- | --- |
 | **OS** | Windows 10/11, macOS, or Linux |
-| **Python** | 3.11, 3.12 or 3.13 |
+| **Python** | 3.11, 3.12, 3.13, or 3.14 (not needed for `SHAVIS-Setup-x64.exe` / portable ZIP) |
 | **Microphone** | Required for voice interaction (and for the "Hey Shavis" wake word) |
 | **Speakers** | Required for voice replies |
 | **API Key** | Free Gemini API key (entered on first launch → `config/api_keys.json`) |
-| **GPU** | **Not required.** The avatar is rendered in software |
+| **GPU** | Supports **AMD, Intel, and NVIDIA** for live HUD telemetry; falls back cleanly to software 2D avatar if WebGL is unavailable |
 | **Wake word** *(optional)* | One-click download from ⚙ → WAKE WORD (`openwakeword`, a few MB, fully local) |
 
 ---
@@ -358,11 +326,11 @@ SHAVIS/
 │   └── ...                   # Drop-in skills (each self-describes via a PLUGIN dict + run())
 ├── actions/                  # Bundled skills — each self-describes via a TOOL dict + handler
 │   ├── web_search.py         # Gemini + DDG parallel search (news, research, price, compare)
-│   ├── screen_processor.py   # Screen & webcam capture for vision
+│   ├── screen_processor.py   # Screen, webcam, whiteboard & WIA hardware scanner vision
 │   ├── background_monitor.py # User-configured topic watching — daily DDG check
 │   ├── proactive.py          # Proactive 2.0 — time/context/rotation-aware check-ins
 │   ├── reminder.py           # OS-native scheduled notifications
-│   ├── system_monitor.py     # CPU / RAM / GPU / temperature telemetry
+│   ├── system_monitor.py     # Cross-vendor CPU / RAM / GPU / thermal telemetry (NVML / PDH / ADL / WMI)
 │   ├── computer_settings.py  # Volume, brightness, WiFi, power (per-OS)
 │   ├── computer_control.py   # Keyboard shortcuts, mouse, window management
 │   ├── open_app.py           # Application launcher (per-OS name map)
@@ -383,9 +351,15 @@ SHAVIS/
 │   └── long_term.json        # Persistent store — created on first run
 ├── core/
 │   ├── prompt.txt            # All prompt wording — {tokens} are filled from the live system at startup
-│   ├── avatar.py             # Avatar renderer — lighting, pose, expression, mouth (QPainter)
+│   ├── avatar_viewer.html    # Three.js WebGL 3D avatar renderer with studio lighting & lip-sync
+│   ├── my avatar final.glb   # Articulated 3D avatar model
+│   ├── avatar.py             # Software 2D avatar fallback — lighting, pose, expression, mouth
 │   ├── avatar_mesh.py        # Head geometry — loads the face, generates skull/neck/rigs
-│   ├── face_model.obj        # The face itself (MediaPipe canonical model, Apache-2.0, 25 KB)
+│   ├── face_model.obj        # 2D fallback face geometry (MediaPipe canonical model, Apache-2.0)
+│   ├── si_theme.py           # Shared obsidian-glass theme engine for HUD & plugin windows
+│   ├── skill_engine.py       # SQLite FTS5 skill search & installation engine
+│   ├── skills_hub_ui.py      # 3,700+ Skills Store UI overlay
+│   ├── mic_dsp.py            # Mic boost, noise gate, AGC, and high-pass DSP pipeline
 │   ├── viseme.py             # Transcript → mouth shapes, fused with the audio's timing
 │   ├── echo.py               # Tells your voice from the assistant's own echo; self-calibrating
 │   ├── hotkey.py             # Push-to-talk chord — global on Windows, windowed fallback elsewhere
@@ -395,6 +369,8 @@ SHAVIS/
 │   ├── plugin_loader.py      # Plugin engine — discovery, validation, crash isolation
 │   ├── action_loader.py      # Bundled-action engine — the built-in twin of plugin_loader
 │   └── wake_word.py          # Local "Hey Shavis" detector — own thread, offline, opt-in
+├── skills/
+│   └── skills.db             # Bundled searchable skill library (3,700+ skills)
 └── config/
     ├── api_keys.json         # API key, name, voice, colour, toggles — created on first launch (git-ignored)
     └── certs/                # Self-signed TLS pair for the phone dashboard — generated locally (git-ignored)

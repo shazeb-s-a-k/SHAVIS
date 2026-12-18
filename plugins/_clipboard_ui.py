@@ -1,131 +1,98 @@
 """
-Cyberpunk Floating Clipboard Manager HUD Window.
+SHAVIS SI — Smart Clipboard Manager HUD
 """
+from __future__ import annotations
 
-import sys
 import json
+import sys
 from pathlib import Path
-from PyQt6.QtWidgets import (
-    QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
-    QLineEdit, QListWidget, QListWidgetItem, QPushButton, QTextEdit
-)
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QFont, QColor
+from PyQt6.QtGui import QFont
+from PyQt6.QtWidgets import (
+    QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QPushButton, QTextEdit, QVBoxLayout, QWidget,
+)
+
+from core.si_theme import (
+    animate_window_fade_in, apply_window_branding, build_plugin_stylesheet, derive_palette,
+)
 
 DATA_FILE = Path(__file__).resolve().parent / "clipboard_history.json"
+
 
 class ClipboardHUD(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("SHAVIS — Smart Clipboard HUD")
-        self.resize(520, 560)
-        self.setStyleSheet("""
-            QWidget {
-                background-color: #010a10;
-                color: #cceeff;
-                font-family: 'Segoe UI', 'Courier New', sans-serif;
-            }
-            QLineEdit {
-                background-color: #021420;
-                border: 1px solid #00d4ff;
-                border-radius: 4px;
-                color: #00d4ff;
-                padding: 6px;
-                font-size: 13px;
-            }
-            QListWidget {
-                background-color: #010f18;
-                border: 1px solid #0d3347;
-                border-radius: 4px;
-                padding: 4px;
-            }
-            QListWidget::item {
-                border-bottom: 1px solid #0d3347;
-                padding: 8px;
-                color: #8ab4f8;
-            }
-            QListWidget::item:selected {
-                background-color: #002b40;
-                color: #00d4ff;
-                border: 1px solid #00d4ff;
-                border-radius: 4px;
-            }
-            QPushButton {
-                background-color: #021a29;
-                color: #00d4ff;
-                border: 1px solid #0f4060;
-                border-radius: 4px;
-                padding: 6px 12px;
-                font-weight: bold;
-            }
-            QPushButton:hover {
-                background-color: #003652;
-                border-color: #00d4ff;
-            }
-            QTextEdit {
-                background-color: #02111a;
-                border: 1px solid #0d3347;
-                border-radius: 4px;
-                color: #ffffff;
-                font-family: 'Courier New', monospace;
-                font-size: 12px;
-            }
-        """)
+        self._pal = derive_palette()
+        self.setObjectName("SiRoot")
+        self.setWindowTitle("SHAVIS SI — Smart Clipboard HUD")
+        self.resize(560, 580)
+        self.setStyleSheet(build_plugin_stylesheet(self._pal))
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(10)
 
-        # Header
-        hdr = QLabel("📋 SMART CLIPBOARD HUD")
-        hdr.setFont(QFont("Courier New", 12, QFont.Weight.Bold))
-        hdr.setStyleSheet("color: #00d4ff; margin-bottom: 4px;")
+        hdr = QLabel("📋  SHAVIS SI · SMART CLIPBOARD HUD")
+        hdr.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
+        hdr.setStyleSheet(f"color: {self._pal['WHITE']}; letter-spacing: 1px;")
         layout.addWidget(hdr)
 
-        # Search Bar
         self.search_bar = QLineEdit()
         self.search_bar.setPlaceholderText("🔍 Search clipboard history...")
         self.search_bar.textChanged.connect(self.filter_items)
         layout.addWidget(self.search_bar)
 
-        # List Widget
+        card = QFrame()
+        card.setObjectName("SiCard")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(10, 10, 10, 10)
+        cl.setSpacing(8)
         self.list_widget = QListWidget()
         self.list_widget.itemClicked.connect(self.item_selected)
-        layout.addWidget(self.list_widget)
+        cl.addWidget(self.list_widget, 1)
 
-        # Preview Area
         self.preview_text = QTextEdit()
-        self.preview_text.setFixedHeight(120)
+        self.preview_text.setFixedHeight(125)
         self.preview_text.setReadOnly(True)
-        layout.addWidget(self.preview_text)
+        cl.addWidget(self.preview_text)
+        layout.addWidget(card, 1)
 
-        # Buttons
         btn_layout = QHBoxLayout()
-        self.btn_copy = QPushButton("⚡ COPY TO CLIPBOARD")
+        self.btn_copy = QPushButton("⚡ Copy to Clipboard")
+        self.btn_copy.setObjectName("SiPrimary")
+        self.btn_copy.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_copy.clicked.connect(self.copy_selected)
         btn_layout.addWidget(self.btn_copy)
 
-        self.btn_clear = QPushButton("🗑 CLEAR ALL")
+        self.btn_clear = QPushButton("🗑 Clear All")
+        self.btn_clear.setObjectName("SiDanger")
+        self.btn_clear.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_clear.clicked.connect(self.clear_all)
         btn_layout.addWidget(self.btn_clear)
-
         layout.addLayout(btn_layout)
 
         self.history = []
         self.load_data()
+        apply_window_branding(self, QApplication.instance())
+        animate_window_fade_in(self, 190)
 
     def load_data(self):
         if DATA_FILE.exists():
             try:
-                with open(DATA_FILE, "r", encoding="utf-8") as f:
-                    self.history = json.load(f)
+                self.history = json.loads(DATA_FILE.read_text(encoding="utf-8"))
             except Exception:
                 self.history = []
         self.populate_list(self.history)
 
     def populate_list(self, items):
         self.list_widget.clear()
-        for idx, item in enumerate(reversed(items)):
+        for item in reversed(items):
             txt = f"[{item.get('timestamp', '')}] {item.get('preview', '')}"
             li = QListWidgetItem(txt)
             li.setData(Qt.ItemDataRole.UserRole, item.get("text", ""))
@@ -136,12 +103,10 @@ class ClipboardHUD(QWidget):
             self.populate_list(self.history)
             return
         q = query.lower()
-        filtered = [x for x in self.history if q in x.get("text", "").lower()]
-        self.populate_list(filtered)
+        self.populate_list([x for x in self.history if q in x.get("text", "").lower()])
 
     def item_selected(self, item):
-        content = item.data(Qt.ItemDataRole.UserRole)
-        self.preview_text.setPlainText(content or "")
+        self.preview_text.setPlainText(item.data(Qt.ItemDataRole.UserRole) or "")
 
     def copy_selected(self):
         cur = self.list_widget.currentItem()
@@ -149,8 +114,7 @@ class ClipboardHUD(QWidget):
             content = cur.data(Qt.ItemDataRole.UserRole)
             if content:
                 QApplication.clipboard().setText(content)
-                self.btn_copy.setText("✓ COPIED!")
-                self.btn_copy.setStyleSheet("background-color: #00552b; color: #00ff88; border: 1px solid #00ff88;")
+                self.btn_copy.setText("✓ Copied!")
 
     def clear_all(self):
         if DATA_FILE.exists():
@@ -162,11 +126,10 @@ class ClipboardHUD(QWidget):
         self.populate_list([])
         self.preview_text.clear()
 
-def main():
+
+if __name__ == "__main__":
     app = QApplication(sys.argv)
+    app.setStyle("Fusion")
     hud = ClipboardHUD()
     hud.show()
     sys.exit(app.exec())
-
-if __name__ == "__main__":
-    main()

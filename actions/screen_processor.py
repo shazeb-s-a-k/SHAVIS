@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -68,17 +69,24 @@ def _get_os() -> str:
 _IMG_MAX_W = 1280
 _IMG_MAX_H = 720
 _JPEG_Q    = 82
+_SCAN_CACHE = Path(tempfile.gettempdir()) / "shavis_hardware_scan.jpg"
 
 
-def _compress(img_bytes: bytes, source_format: str = "PNG") -> tuple[bytes, str]:
+def _compress(
+    img_bytes: bytes,
+    source_format: str = "PNG",
+    max_w: int = _IMG_MAX_W,
+    max_h: int = _IMG_MAX_H,
+    quality: int = _JPEG_Q,
+) -> tuple[bytes, str]:
     if not _PIL:
         return img_bytes, f"image/{source_format.lower()}"
 
     try:
         img = PIL.Image.open(io.BytesIO(img_bytes)).convert("RGB")
-        img.thumbnail((_IMG_MAX_W, _IMG_MAX_H), PIL.Image.BILINEAR)
+        img.thumbnail((max_w, max_h), PIL.Image.BILINEAR)
         buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=_JPEG_Q, optimize=False)
+        img.save(buf, format="JPEG", quality=quality, optimize=False)
         return buf.getvalue(), "image/jpeg"
     except Exception as e:
         print(f"[Vision] ⚠️  Image compress failed: {e}")
@@ -199,3 +207,83 @@ def _capture_whiteboard() -> tuple[bytes, str]:
         return wb_file.read_bytes(), "image/jpeg"
     except Exception:
         return b"", "image/jpeg"
+
+
+def _capture_scanner(use_cached: bool = False) -> tuple[bytes, str]:
+    """Acquire a document page from a connected WIA hardware scanner (or load last scan).
+
+    Tries direct unattended WIA scanner transfer first so voice commands work
+    hands-free, then falls back to the standard Windows WIA Scan Dialog. Saves a
+    copy to `_SCAN_CACHE` (shared with Smart Learning Studio) and compresses it
+    at higher document resolution (1600x1200) for clear OCR/reading.
+    """
+    if use_cached:
+        if not _SCAN_CACHE.is_file():
+            raise RuntimeError("No recent scanned document found. Place a page on the scanner and ask me to scan it first.")
+        return _compress(_SCAN_CACHE.read_bytes(), "JPEG", max_w=1600, max_h=1200, quality=88)
+
+    if _get_os() != "windows":
+        raise RuntimeError("Hardware WIA scanning is only supported on Windows.")
+
+    import time as _t
+    try:
+        import pythoncom  # type: ignore
+        import win32com.client  # type: ignore
+    except ImportError as exc:
+        raise RuntimeError("Missing pywin32 for hardware scanner communication.") from exc
+
+    WIA_FORMAT_JPEG = "{B96B3CAE-0728-11D3-9D7B-0000F81EF32E}"
+    coinit = False
+    image = None
+    last_err = None
+    try:
+        pythoncom.CoInitialize()
+        coinit = True
+
+        # 1. Try direct flatbed/feeder acquisition on the first connected WIA Scanner (Type == 2)
+        try:
+            dm = win32com.client.Dispatch("WIA.DeviceManager")
+            for info in dm.DeviceInfos:
+                if int(getattr(info, "Type", 0)) == 2:
+                    dev = info.Connect()
+                    if dev.Items.Count >= 1:
+                        item = dev.Items(1)
+                        try:
+                            image = item.Transfer(WIA_FORMAT_JPEG)
+                        except Exception:
+                            image = item.Transfer()
+                        if image is not None:
+                            break
+        except Exception as e:
+            last_err = e
+
+        # 2. Fall back to WIA CommonDialog so multi-page/feeder drivers show their dialog
+        if image is None:
+            try:
+                wia = win32com.client.Dispatch("WIA.CommonDialog")
+                image = wia.ShowAcquireImage(1, 1, 1, WIA_FORMAT_JPEG, False, True, False)
+            except Exception as e:
+                last_err = e
+
+        if image is None:
+            # If user asked to scan when no live scanner responded, use a fresh Smart Learning scan (<10 min) if present
+            if _SCAN_CACHE.is_file() and (_t.time() - _SCAN_CACHE.stat().st_mtime) < 600:
+                return _compress(_SCAN_CACHE.read_bytes(), "JPEG", max_w=1600, max_h=1200, quality=88)
+            detail = f" ({last_err})" if last_err else ""
+            raise RuntimeError(f"No hardware scanner image acquired{detail}.")
+
+        tmp_raw = _SCAN_CACHE.with_suffix(".raw.tmp")
+        if tmp_raw.exists():
+            tmp_raw.unlink()
+        image.SaveFile(str(tmp_raw))
+        raw_bytes = tmp_raw.read_bytes()
+        tmp_raw.unlink(missing_ok=True)
+        compressed, mime = _compress(raw_bytes, "JPEG", max_w=1600, max_h=1200, quality=88)
+        _SCAN_CACHE.write_bytes(compressed)
+        return compressed, mime
+    finally:
+        if coinit:
+            try:
+                pythoncom.CoUninitialize()
+            except Exception:
+                pass
