@@ -272,12 +272,13 @@ SHAVIS features an auto-discovering, modular plugin architecture in `plugins/`:
 ## ⚡ Quick Start
 
 ### Option A: Windows 1-Click Installer (`SHAVIS-Setup-x64.exe`) — Recommended
-1. Download **`SHAVIS-Setup-x64.exe`** from [GitHub Releases](https://github.com/shazeb-s-a-k/SHAVIS/releases).
-2. Run the installer — creates Start Menu & optional Desktop shortcuts, registers a clean uninstaller, and requires zero Python setup.
+1. Download **`SHAVIS-Setup-x64.exe`** (~445 MB standalone installer) from [GitHub Releases](https://github.com/shazeb-s-a-k/SHAVIS/releases).
+2. Run the installer — extracts the full SHAVIS runtime, creates Start Menu & optional Desktop shortcuts, supports OTA updates, and registers a clean uninstaller with zero Python setup.
 
 ### Option B: Portable Windows Bundle (`SHAVIS-Windows-x64.zip`)
-1. Download **`SHAVIS-Windows-x64.zip`** from [GitHub Releases](https://github.com/shazeb-s-a-k/SHAVIS/releases) and extract anywhere.
-2. Double-click **`SHAVIS.exe`** to run portably, or run the included **`setup.exe`** to install it onto your PC.
+1. Download **`SHAVIS-Windows-x64.zip`** (~444 MB standalone bundle) from [GitHub Releases](https://github.com/shazeb-s-a-k/SHAVIS/releases) and extract anywhere.
+2. Double-click **`SHAVIS.exe`** inside the extracted `SHAVIS/` folder to run portably (or run `setup.exe` inside it to install).
+> Note: The small `SHAVIS.exe` (~404 KB) in the repository root is only a local launcher stub for source clones (`dist/SHAVIS` or `.venv`), not a standalone release binary.
 
 ### Option C: Run From Source (Windows / macOS / Linux)
 1. Windows 1-Click: double-click `setup.bat`, then `start.bat` (or `SHAVIS.exe` if `dist/SHAVIS` is built).
@@ -409,10 +410,12 @@ Licensed under **[Creative Commons BY-NC 4.0](https://creativecommons.org/licens
 
 ---
 
-## 👤 Connect with the Creator
+## 👤 About & Connect with the Creator
 
-Engineered by a developer building a real-world SHAVIS-style assistant.
-⭐ **Star the repository to support the journey to SHAVIS 100.**
+**Shazeb Anwar Khan** — Creator & Lead Developer of **S.H.A.V.I.S.**  
+⭐ **Star the repository to support ongoing releases and OTA updates.**
 
 | Platform | Link |
 | --- | --- |
+| **GitHub** | [github.com/shazeb-s-a-k](https://github.com/shazeb-s-a-k) · [SHAVIS Repo](https://github.com/shazeb-s-a-k/SHAVIS) |
+| **Instagram** | [@shazeb_s_a_k](https://www.instagram.com/shazeb_s_a_k/) |

@@ -2680,6 +2680,138 @@ class OtaUpdateOverlay(_HudOverlay):
         self._no_btn.setText("CLOSE" if ok else "DISMISS")
 
 
+class AboutOverlay(_HudOverlay):
+    """Professional About & Creator profile card with clickable social/repo links."""
+
+    _OW = 470
+
+    def __init__(self, on_check_updates=None, parent=None):
+        super().__init__(parent)
+        self._on_check_updates = on_check_updates
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"""
+            AboutOverlay {{
+                background: {C.PANEL};
+                border: 1px solid {C.BORDER_B};
+                border-top: 2px solid {C.PRI};
+                border-radius: 14px;
+            }}
+        """)
+        self.setFixedWidth(self._OW)
+
+        try:
+            from core.ota_updater import detect_install_mode, get_current_version, get_repo_url
+            ver = get_current_version()
+            mode = detect_install_mode().upper()
+            repo = get_repo_url()
+        except Exception:
+            ver, mode, repo = "2.1.1-si", "PORTABLE", "https://github.com/shazeb-s-a-k/SHAVIS.git"
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 18, 22, 18)
+        lay.setSpacing(10)
+
+        top = QHBoxLayout()
+        title = QLabel("✦  ABOUT S.H.A.V.I.S. SI")
+        title.setFont(QFont("Segoe UI" if _OS == "Windows" else "Courier New", 12, QFont.Weight.Bold))
+        title.setStyleSheet(f"color: {C.WHITE}; background: transparent;")
+        top.addWidget(title)
+        top.addStretch()
+        ver_pill = QLabel(f"v{ver} · {mode}")
+        ver_pill.setFont(QFont("Consolas" if _OS == "Windows" else "Courier New", 8, QFont.Weight.Bold))
+        ver_pill.setStyleSheet(
+            f"color: {C.PRI}; background: {C.PRI_GHO}; border: 1px solid {C.BORDER_B}; "
+            f"border-radius: 10px; padding: 3px 10px;"
+        )
+        top.addWidget(ver_pill)
+        lay.addLayout(top)
+
+        sub = QLabel(
+            "Shazeb's Highly Adaptive Virtual Intelligence System — Real-time Gemini Live voice & vision assistant, "
+            "3D WebGL avatar, WIA scanner reading, and 3,800+ skill hub."
+        )
+        sub.setWordWrap(True)
+        sub.setFont(QFont("Segoe UI" if _OS == "Windows" else "Courier New", 9))
+        sub.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
+        lay.addWidget(sub)
+
+        card = QFrame()
+        card.setStyleSheet(f"QFrame {{ background: {C.DARK}; border: 1px solid {C.BORDER}; border-radius: 10px; }}")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(14, 12, 14, 12)
+        cl.setSpacing(8)
+
+        dev_hdr = QLabel("CREATOR & LEAD ENGINEER")
+        dev_hdr.setFont(QFont("Consolas" if _OS == "Windows" else "Courier New", 8, QFont.Weight.Bold))
+        dev_hdr.setStyleSheet(f"color: {C.PRI}; background: transparent; border: none;")
+        cl.addWidget(dev_hdr)
+
+        dev_name = QLabel("Shazeb Anwar Khan")
+        dev_name.setFont(QFont("Segoe UI" if _OS == "Windows" else "Courier New", 11, QFont.Weight.Bold))
+        dev_name.setStyleSheet(f"color: {C.WHITE}; background: transparent; border: none;")
+        cl.addWidget(dev_name)
+
+        from PyQt6.QtGui import QDesktopServices
+        links_row = QHBoxLayout()
+        links_row.setSpacing(8)
+        for label, url in (
+            ("GitHub · shazeb-s-a-k", "https://github.com/shazeb-s-a-k"),
+            ("Instagram · @shazeb_s_a_k", "https://www.instagram.com/shazeb_s_a_k/"),
+        ):
+            b = QPushButton(label)
+            b.setFixedHeight(30)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFont(QFont("Segoe UI" if _OS == "Windows" else "Courier New", 8, QFont.Weight.Bold))
+            b.setStyleSheet(f"""
+                QPushButton {{
+                    background: {C.PANEL2}; color: {C.PRI};
+                    border: 1px solid {C.BORDER_B}; border-radius: 7px; padding: 0 12px;
+                }}
+                QPushButton:hover {{ background: {C.PRI_GHO}; color: {C.WHITE}; border-color: {C.PRI}; }}
+            """)
+            b.clicked.connect(lambda _=False, u=url: QDesktopServices.openUrl(QUrl(u)))
+            links_row.addWidget(b)
+        cl.addLayout(links_row)
+
+        repo_lbl = QLabel(f"Repo: {repo}")
+        repo_lbl.setFont(QFont("Consolas" if _OS == "Windows" else "Courier New", 8))
+        repo_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; border: none;")
+        cl.addWidget(repo_lbl)
+        lay.addWidget(card)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        if callable(self._on_check_updates):
+            upd = QPushButton("🔄  CHECK UPDATES")
+            upd.setFixedHeight(32)
+            upd.setCursor(Qt.CursorShape.PointingHandCursor)
+            upd.setFont(QFont("Segoe UI" if _OS == "Windows" else "Courier New", 8, QFont.Weight.Bold))
+            upd.setStyleSheet(f"""
+                QPushButton {{
+                    background: rgba(16, 240, 160, 0.12); color: {C.GREEN};
+                    border: 1px solid {C.GREEN_D}; border-radius: 7px; padding: 0 12px;
+                }}
+                QPushButton:hover {{ background: rgba(16, 240, 160, 0.25); color: {C.WHITE}; }}
+            """)
+            upd.clicked.connect(lambda: (self.hide(), self._on_check_updates()))
+            btn_row.addWidget(upd)
+        close_btn = QPushButton("CLOSE")
+        close_btn.setFixedHeight(32)
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_btn.setFont(QFont("Segoe UI" if _OS == "Windows" else "Courier New", 8, QFont.Weight.Bold))
+        close_btn.setStyleSheet(f"""
+            QPushButton {{
+                background: {C.PANEL2}; color: {C.TEXT_MED};
+                border: 1px solid {C.BORDER}; border-radius: 7px; padding: 0 14px;
+            }}
+            QPushButton:hover {{ color: {C.WHITE}; border-color: {C.BORDER_B}; }}
+        """)
+        close_btn.clicked.connect(self.hide)
+        btn_row.addWidget(close_btn, stretch=1)
+        lay.addLayout(btn_row)
+        self.adjustSize()
+
+
 class ConfirmBanner(_HudOverlay):
     """The gate in front of an action that cannot be taken back.
 
@@ -4772,6 +4904,14 @@ class MainWindow(QMainWindow):
                 (cw.height() - oh) // 2,
                 ow, oh,
             )
+        if hasattr(self, '_about_overlay') and self._about_overlay and self._about_overlay.isVisible():
+            self._about_overlay.adjustSize()
+            ow, oh = self._about_overlay.width(), self._about_overlay.height()
+            self._about_overlay.setGeometry(
+                (cw.width() - ow) // 2,
+                (cw.height() - oh) // 2,
+                ow, oh,
+            )
         # Quick drawer — reposition if open
         if hasattr(self, '_quick_drawer') and self._quick_drawer.isVisible():
             self._position_quick_drawer()
@@ -5429,6 +5569,13 @@ class MainWindow(QMainWindow):
         self._ota_auto_btn.clicked.connect(self._toggle_ota_auto)
         lay.addWidget(self._ota_auto_btn)
         self._refresh_ota_auto_btn()
+        about_btn = QPushButton("ℹ  ABOUT & CREATOR")
+        about_btn.setFixedHeight(26)
+        about_btn.setFont(QFont("Courier New", 7))
+        about_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        about_btn.setStyleSheet(_BTN_STYLE_DIM)
+        about_btn.clicked.connect(lambda: (self._toggle_drawer(False), self._open_about()))
+        lay.addWidget(about_btn)
         w.adjustSize()
         return w
     def _toggle_drawer(self, checked: bool):
@@ -5907,7 +6054,15 @@ class MainWindow(QMainWindow):
             return l
         lay.addWidget(_fl("[Ctrl+K] Command  ·  [Ctrl+Shift+S] Skill Store  ·  [Ctrl+T] Theme  ·  [F4] Mute  ·  [F11] Fullscreen  ·  [ESC] Interrupt"))
         lay.addStretch()
-        lay.addWidget(_fl("SHAVIS SI  ·  SUPER INTELLIGENCE  ·  Made by Shazeb Anwar Khan", C.PRI_DIM))
+        credit_btn = QPushButton("SHAVIS SI  ·  SUPER INTELLIGENCE  ·  Made by Shazeb Anwar Khan  ·  ⓘ About")
+        credit_btn.setFont(QFont(_ui_font, 7))
+        credit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        credit_btn.setStyleSheet(f"""
+            QPushButton {{ background: transparent; color: {C.PRI_DIM}; border: none; padding: 0; }}
+            QPushButton:hover {{ color: {C.PRI}; }}
+        """)
+        credit_btn.clicked.connect(self._open_about)
+        lay.addWidget(credit_btn)
         return w
     def _on_file_selected(self, path: str):
         self._current_file = path
@@ -6718,6 +6873,23 @@ class MainWindow(QMainWindow):
                 self._position_toast_banner()
                 self._log.append_log(f"OTA: {msg}.")
 
+    def _open_about(self):
+        cw = self.centralWidget()
+        if getattr(self, "_about_overlay", None) is not None and self._about_overlay.isVisible():
+            self._about_overlay.hide()
+            return
+        ov = AboutOverlay(on_check_updates=lambda: self._check_ota_updates(manual=True), parent=cw)
+        ov.adjustSize()
+        ov.setGeometry(
+            (cw.width() - ov.width()) // 2,
+            (cw.height() - ov.height()) // 2,
+            ov.width(), ov.height(),
+        )
+        ov.show()
+        ov.raise_()
+        self._animate_fade_in(ov)
+        self._about_overlay = ov
+
     def _open_skills_hub(self):
         cw = self.centralWidget()
         if self._skills_hub_overlay and self._skills_hub_overlay.isVisible():
@@ -6933,6 +7105,12 @@ class MainWindow(QMainWindow):
             "desc": "Check GitHub repo releases for newer versions and apply OTA update",
             "cat": "SYSTEM",
             "callback": lambda: self._check_ota_updates(manual=True),
+        })
+        actions.append({
+            "title": "ℹ About SHAVIS & Creator",
+            "desc": "Shazeb Anwar Khan · GitHub & Instagram (@shazeb_s_a_k) · Build info",
+            "cat": "ABOUT",
+            "callback": self._open_about,
         })
 
         return actions
