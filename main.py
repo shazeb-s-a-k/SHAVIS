@@ -85,6 +85,7 @@ import time
 import json
 import sys
 import traceback
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -120,6 +121,9 @@ from memory.config_manager     import (
     get_wake_word_enabled, save_wake_word_enabled,    get_input_device, get_output_device,
     get_mic_profile,
 )
+from core                      import inputlock, outcome
+from core                      import gemini as _gemini
+from core.action_loader        import strip_meta
 from core.plugin_loader        import discover_plugins
 from core                      import undo as undo_stack
 from core                      import confirm as confirm_gate
@@ -155,6 +159,7 @@ CHUNK_SIZE          = 1024
 # the bars still move for a quiet talker — language- and device-independent.
 _LEVEL_FLOOR = 60.0
 _LEVEL_FULL  = 2600.0
+_STALL_LIMIT = 30.0
 
 
 def _pcm_level(samples) -> float:
@@ -335,6 +340,16 @@ def _get_api_key() -> str:
         return json.load(f)["gemini_api_key"]
 
 
+def _gemini_usable() -> bool:
+    """A Gemini key is stored, and the user has not chosen to run without Gemini."""
+    try:
+        from memory.config_manager import load_api_keys
+        cfg = load_api_keys()
+    except Exception:
+        return False
+    return bool(str(cfg.get("gemini_api_key") or "").strip()) and not cfg.get("local_only")
+
+
 def _load_system_prompt() -> str:
     try:
         return PROMPT_PATH.read_text(encoding="utf-8")
@@ -450,10 +465,11 @@ TOOL_DECLARATIONS = [
     {
         "name": "shutdown_shavis",
         "description": (
-            "Shuts down the assistant completely. "
-            "Call this when the user expresses intent to end the conversation, "
-            "close the assistant, say goodbye, or stop Shavis. "
-            "The user can say this in ANY language."
+            "Shuts the assistant's program down completely - it closes at once. "
+            "Only when the user explicitly asks to quit, close, exit or turn off "
+            "the assistant itself ('shut down', 'close Shavis', 'exit'), in any "
+            "language. NOT for thanks, 'that's all', 'bye', 'see you' or the end "
+            "of a topic: then just answer briefly - the assistant stays on."
         ),
         "parameters": {
             "type": "OBJECT",
@@ -690,6 +706,29 @@ class ShavisLive:
         self.ui.get_plugins = self._plugin_registry.list_for_ui
         self.ui.get_plugin_settings = self._plugin_registry.settings_schemas  # ⚙ settings tab
         self.ui.request_say = self.plugin_say   # plugins: mid-task speech channel
+        self.ui.tool_catalog = self._tool_catalog
+        self.ui.run_tool = self._run_tool_for_plugin
+        self._engine = None
+        self._engine_caps = None
+        self._rx_deadline = None
+        self._platform_notes_shown = False
+        self._bg_tasks: set = set()
+        self._routines = None
+        try:
+            from core.routines import desktop as _routines_desktop
+            self._routines = _routines_desktop.attach(_routines_desktop.CallbackHost(
+                ready=self._routine_ready,
+                idle_seconds=lambda: time.monotonic() - self._last_user_speech,
+                say=self._routine_say,
+                prompt=self.plugin_say,
+                builtin=self._routine_builtin,
+                log=self.ui.write_log,
+            ))
+        except Exception as e:
+            print(f"[Routines] unavailable, using fixed schedules: {e}")
+        inputlock.attach(self.ui, can_speak=lambda: bool(getattr(self, "session", None)
+                                                         and getattr(self, "_loop", None)))
+        inputlock.on_release(self._after_unlock)
 
         # ── Wake word ────────────────────────────────────────────────────────
         # _awake gates the mic (see _listen_audio) and the background speakers.
@@ -805,6 +844,172 @@ class ShavisLive:
         # what they are waiting to see.
         return wake_install(logger=lambda m: print(f"[Wake] {m}"),
                             notify=lambda m: self.ui.write_log(f"SYS: {m}"))
+
+    def _tool_catalog(self) -> list[dict]:
+        try:
+            return (self._action_registry.get_tool_declarations()
+                    + self._plugin_registry.get_tool_declarations())
+        except Exception as e:
+            print(f"[ToolCatalog] {e}")
+            return []
+
+    def _run_tool_for_plugin(self, name: str, parameters: dict) -> str:
+        from core import outcome as _oc
+        parameters = parameters or {}
+        try:
+            if self._action_registry.has(name):
+                return self._action_registry.run(name, parameters, {"player": self.ui})
+            if self._plugin_registry.has(name):
+                return self._plugin_registry.run(name, parameters, player=self.ui)
+            return _oc.failed(name, f"no such tool '{name}'")
+        except Exception as e:
+            return _oc.failed(name, f"{type(e).__name__}: {e}")
+
+    def _keep_task(self, task):
+        tasks = self.__dict__.setdefault("_bg_tasks", set())
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+        return task
+
+    async def _wrap_up(self) -> None:
+        try:
+            await asyncio.wait_for(self._save_session_summary(clear_log=True), timeout=12)
+        except Exception as e:
+            print(f"[SHAVIS] session summary not saved on exit: {e!r}")
+
+    def _stop_engines(self) -> None:
+        try:
+            if getattr(self, "_routines", None) is not None:
+                self._routines.shutdown()
+        except Exception as e:
+            print(f"[Routines] shutdown: {e}")
+        try:
+            from core.tasks import desktop as _tasks_desktop
+            eng = _tasks_desktop.engine()
+            if eng is not None:
+                eng.shutdown(wait=2.0)
+        except Exception as e:
+            print(f"[Tasks] shutdown: {e}")
+
+    def finish(self, timeout: float = 15.0) -> None:
+        loop = getattr(self, "_loop", None)
+        if loop is not None and loop.is_running():
+            try:
+                asyncio.run_coroutine_threadsafe(self._wrap_up(), loop).result(timeout)
+            except Exception as e:
+                print(f"[SHAVIS] wrap-up cut short: {e!r}")
+        self._stop_engines()
+
+    def _after_unlock(self) -> None:
+        self._last_user_speech = time.monotonic()
+        poke = getattr(getattr(self, "_routines", None), "poke", None)
+        if callable(poke):
+            try:
+                poke()
+            except Exception:
+                pass
+
+    def _routine_ready(self) -> bool:
+        if not getattr(self, "session", None) or not getattr(self, "_loop", None):
+            return False
+        if inputlock.held():
+            return False
+        if not getattr(self, "_awake", False):
+            return False
+        lock = getattr(self, "_speaking_lock", None)
+        if lock is not None:
+            with lock:
+                if self._is_speaking:
+                    return False
+        return True
+
+    def _routine_say(self, text: str) -> None:
+        self.plugin_say(
+            "[REMINDER — the user asked earlier to be reminded of this now]\n"
+            f"{text}\n"
+            "Remind them now, briefly, in the language they speak with you. Do not call any tools."
+        )
+
+    def _routine_builtin(self, name: str, options: dict) -> None:
+        loop = getattr(self, "_loop", None)
+        if not loop or not self.session:
+            raise RuntimeError("the assistant is not connected")
+        if name == "briefing":
+            coro = self._send_startup_briefing(options)
+        elif name == "checkin":
+            coro = self._routine_checkin(options)
+        elif name == "news_watch":
+            coro = self._routine_news_watch()
+        else:
+            raise ValueError(f"unknown built-in routine '{name}'")
+        asyncio.run_coroutine_threadsafe(coro, loop)
+
+    async def _routine_checkin(self, options: dict) -> None:
+        if not self.session:
+            return
+        self._proactive.mark_triggered()
+        try:
+            memory = await asyncio.to_thread(load_memory)
+            monitors = await asyncio.to_thread(list_monitors)
+            recent_turns = self._session_log[-8:] if self._session_log else []
+            focuses = [str(f) for f in (options.get("focuses") or []) if str(f).strip()] or None
+            try:
+                prompt = self._proactive.build_prompt(
+                    memory=memory, monitors=monitors or None,
+                    recent_turns=recent_turns or None, focuses=focuses,
+                )
+            except TypeError:
+                prompt = self._proactive.build_prompt(
+                    memory=memory, monitors=monitors or None,
+                    recent_turns=recent_turns or None,
+                )
+            await self.session.send_client_content(
+                turns={"role": "user", "parts": [{"text": prompt}]}, turn_complete=True,
+            )
+            print("[SHAVIS] Proactive check-in.")
+        except Exception as e:
+            print(f"[Proactive] ⚠️ {e}")
+
+    async def _routine_news_watch(self) -> None:
+        if not self.session:
+            return
+        alerts = await asyncio.to_thread(monitor_check_all)
+        if not alerts:
+            return
+        memory = await asyncio.to_thread(load_memory)
+        lang_e = memory.get("identity", {}).get("language", {})
+        lang = (lang_e.get("value", "") if isinstance(lang_e, dict) else str(lang_e)).strip() or "English"
+        for alert in alerts:
+            if not self.session:
+                return
+            msg = (
+                f"{alert}\n\n"
+                f"Inform the user about this development naturally in {lang}. "
+                "One brief sentence only."
+            )
+            await self.session.send_client_content(
+                turns={"role": "user", "parts": [{"text": msg}]}, turn_complete=True,
+            )
+            await asyncio.sleep(6)
+
+    def _arm_stall(self) -> None:
+        if self._rx_deadline is None:
+            self._rx_deadline = time.monotonic() + _STALL_LIMIT
+
+    def _clear_stall(self) -> None:
+        self._rx_deadline = None
+
+    async def _watch_stall(self) -> None:
+        while True:
+            await asyncio.sleep(2)
+            deadline = self._rx_deadline
+            if deadline is None or time.monotonic() < deadline:
+                continue
+            self._clear_stall()
+            print(f"[SHAVIS] ⚠️ No response for {_STALL_LIMIT:.0f}s — reconnecting.")
+            self.ui.write_log("SYS: The model stopped answering — reconnecting.")
+            self.request_reconnect(keep_context=True, reason="no response")
+            return
 
     def plugin_say(self, instruction: str) -> None:
         """
@@ -1081,6 +1286,10 @@ class ShavisLive:
         _all_decls = (TOOL_DECLARATIONS
                       + self._action_registry.get_tool_declarations()
                       + self._plugin_registry.get_tool_declarations())
+        _caps = getattr(self, "_engine_caps", None)
+        if _caps is not None and not _caps.get("vision", True):
+            _all_decls = [d for d in _all_decls
+                          if (d.get("name") if isinstance(d, dict) else getattr(d, "name", "")) != "screen_process"]
         _names = {(d.get("name") if isinstance(d, dict) else getattr(d, "name", ""))
                   for d in _all_decls}
         sys_prompt = _render_prompt(sys_prompt, {
@@ -1116,7 +1325,7 @@ class ShavisLive:
             output_audio_transcription={},
             input_audio_transcription={},
             system_instruction="\n".join(parts),
-            tools=[{"function_declarations": _all_decls}],
+            tools=[{"function_declarations": strip_meta(_all_decls)}],
             # Hand back the handle captured from the last session_resumption
             # update. `handle=None` is exactly the old behaviour (ask for
             # handles, start fresh), so the first connect of a run is unchanged.
@@ -1319,36 +1528,52 @@ class ShavisLive:
             elif name == "shutdown_shavis":
                 self.ui.write_log("SYS: Shutdown requested.")
                 async def _do_shutdown():
-                    await self._save_session_summary(clear_log=True)
-                    if self.session:
+                    async def _goodbye():
+                        if not self.session:
+                            return
                         try:
+                            if self._turn_done_event:
+                                self._turn_done_event.clear()
                             await self.session.send_client_content(
                                 turns={"role": "user", "parts": [{"text": "Say a brief natural goodbye to the user."}]},
                                 turn_complete=True,
                             )
+                            if self._turn_done_event:
+                                await asyncio.wait_for(self._turn_done_event.wait(), timeout=8.0)
+                            deadline = time.monotonic() + 6.0
+                            while time.monotonic() < deadline:
+                                with self._speaking_lock:
+                                    if not self._is_speaking:
+                                        break
+                                await asyncio.sleep(0.2)
+                            await asyncio.sleep(0.4)
                         except Exception:
-                            pass
-                    await asyncio.sleep(1.5)
-                    import os as _os
-                    _os._exit(0)
-                asyncio.create_task(_do_shutdown())
+                            await asyncio.sleep(1.5)
+                    await asyncio.gather(_goodbye(), self._wrap_up())
+                    self._stop_engines()
+                    _exit_process(0)
+                self._keep_task(asyncio.create_task(_do_shutdown()))
 
             elif self._action_registry.has(name):
-                # file_processor: fall back to the currently-uploaded file when none is given
                 if name == "file_processor" and not args.get("file_path") and self.ui.current_file:
                     args["file_path"] = self.ui.current_file
+                if (name == "dev_agent" and not args.get("folder")
+                        and self.ui.current_file
+                        and Path(self.ui.current_file).is_dir()
+                        and str(args.get("mode") or "").lower() != "status"):
+                    args["folder"] = self.ui.current_file
+                    args["mode"] = "improve"
                 _ctx = {"player": self.ui, "speak": self.speak,
                         "response": None, "session_memory": None}
                 r = await loop.run_in_executor(None, lambda: self._action_registry.run(name, args, _ctx))
                 result = r or "Done."
-                # web_search: mirror results to the on-screen content panel
                 if (name == "web_search" and r
                         and not r.startswith("No results")
                         and not r.startswith("Search failed")):
                     _mode  = args.get("mode", "search")
                     _query = args.get("query") or ", ".join(args.get("items", []))
                     _label = f"{_mode.upper()} — {_query[:38]}" if _query else _mode.upper()
-                    self.ui.show_content(_label, r)
+                    self.ui.show_content(_label, outcome.unwrap(r))
 
             else:
                 if self._plugin_registry.has(name):
@@ -1405,7 +1630,7 @@ class ShavisLive:
         loop = asyncio.get_event_loop()
 
         def callback(indata, frames, time_info, status):
-            if self._mic_test_paused:
+            if inputlock.held() or self._mic_test_paused:
                 return
             proc_pcm = self._mic_proc.process(indata, SEND_SAMPLE_RATE)
 
@@ -1585,6 +1810,8 @@ class ShavisLive:
                     self._go_away_pending = True
                     print("[SHAVIS] 🔄 Server GoAway received — scheduling seamless refresh")
 
+                self._clear_stall()
+
                 # ── Session resumption ───────────────────────────────────
                 _sru = getattr(response, "session_resumption_update", None)
                 if _sru is not None:
@@ -1593,113 +1820,113 @@ class ShavisLive:
                             print("[SHAVIS] 🔗 Session resumption armed")
                         self._resume_handle = _sru.new_handle
 
-                    if response.data:
+                if response.data:
+                    if self._interrupted:
+                        pass  # discard: interrupted
+                    else:
+                        if self._turn_done_event and self._turn_done_event.is_set():
+                            self._turn_done_event.clear()
+                        # Split into ~50 ms chunks so interrupt() stops audio within 50 ms
+                        # (24000 Hz × 2 bytes/sample × 0.05 s = 2400 bytes per slice)
+                        _audio_data = response.data
+                        _SLICE = 2400
+                        for _i in range(0, len(_audio_data), _SLICE):
+                            self.audio_in_queue.put_nowait(_audio_data[_i : _i + _SLICE])
+
+                if response.server_content:
+                    sc = response.server_content
+
+                    if sc.output_transcription and sc.output_transcription.text:
+                        txt = _clean_transcript(sc.output_transcription.text)
+                        # A turn that involves a tool call passes through
+                        # several turn_completes, and the API re-sends the
+                        # tail of the transcript across them. Comparing only
+                        # against the previous chunk missed that — once
+                        # out_buf had been flushed and emptied, the repeat
+                        # sailed straight back in, which logged the answer
+                        # twice AND made the avatar mouth it twice.
+                        if txt and not _is_repeat_chunk(txt, out_buf):
+                            out_buf.append(txt)
+                            # Hand the words to the mouth as they arrive, so
+                            # the avatar can form the consonants the audio
+                            # alone cannot show. Pure string work — it adds
+                            # nothing measurable to the response path.
+                            self._visemes.feed_text(txt)
+
+                    if sc.input_transcription and sc.input_transcription.text:
+                        txt = _clean_transcript(sc.input_transcription.text)
+                        if txt:
+                            in_buf.append(txt)
+                            self._last_user_speech = time.monotonic()
+
+                    if sc.turn_complete:
+                        if self._turn_done_event:
+                            self._turn_done_event.set()
+
+                        # If this turn_complete ends an interrupted response, clear the
+                        # flag and skip all further processing for that turn.
                         if self._interrupted:
-                            pass  # discard: interrupted
-                        else:
-                            if self._turn_done_event and self._turn_done_event.is_set():
-                                self._turn_done_event.clear()
-                            # Split into ~50 ms chunks so interrupt() stops audio within 50 ms
-                            # (24000 Hz × 2 bytes/sample × 0.05 s = 2400 bytes per slice)
-                            _audio_data = response.data
-                            _SLICE = 2400
-                            for _i in range(0, len(_audio_data), _SLICE):
-                                self.audio_in_queue.put_nowait(_audio_data[_i : _i + _SLICE])
-
-                    if response.server_content:
-                        sc = response.server_content
-
-                        if sc.output_transcription and sc.output_transcription.text:
-                            txt = _clean_transcript(sc.output_transcription.text)
-                            # A turn that involves a tool call passes through
-                            # several turn_completes, and the API re-sends the
-                            # tail of the transcript across them. Comparing only
-                            # against the previous chunk missed that — once
-                            # out_buf had been flushed and emptied, the repeat
-                            # sailed straight back in, which logged the answer
-                            # twice AND made the avatar mouth it twice.
-                            if txt and not _is_repeat_chunk(txt, out_buf):
-                                out_buf.append(txt)
-                                # Hand the words to the mouth as they arrive, so
-                                # the avatar can form the consonants the audio
-                                # alone cannot show. Pure string work — it adds
-                                # nothing measurable to the response path.
-                                self._visemes.feed_text(txt)
-
-                        if sc.input_transcription and sc.input_transcription.text:
-                            txt = _clean_transcript(sc.input_transcription.text)
-                            if txt:
-                                in_buf.append(txt)
-                                self._last_user_speech = time.monotonic()
-
-                        if sc.turn_complete:
-                            if self._turn_done_event:
-                                self._turn_done_event.set()
-
-                            # If this turn_complete ends an interrupted response, clear the
-                            # flag and skip all further processing for that turn.
-                            if self._interrupted:
-                                self._interrupted = False
-                                in_buf  = []
-                                out_buf = []
-                                self._visemes.reset()
-                                continue
-
-                            full_in = " ".join(in_buf).strip()
-                            if full_in:
-                                self._last_out_logged = ""   # new exchange
-                                self.ui.write_log(f"You: {full_in}")
-                                self._append_session_log(f"User: {full_in}")
-                                if self._dashboard:
-                                    asyncio.create_task(self._dashboard.broadcast({
-                                        "type": "log", "speaker": "user",
-                                        "text": full_in,
-                                        "ts": datetime.now().isoformat(),
-                                    }))
-                            in_buf = []
-
-                            full_out = " ".join(out_buf).strip()
-                            # Second line of defence: even if a repeat slips
-                            # into a *fresh* buffer after a flush, never log the
-                            # same answer (or a tail of it) twice in a row.
-                            if full_out and len(full_out) >= _REPEAT_MIN and self._last_out_logged:
-                                if full_out in self._last_out_logged:
-                                    full_out = ""
-                            if full_out:
-                                self._last_out_logged = full_out
-                                self.ui.write_log(f"{self._asst_name}: {full_out}")
-                                self._append_session_log(f"{self._asst_name}: {full_out}")
-                                if self._dashboard:
-                                    asyncio.create_task(self._dashboard.broadcast({
-                                        "type": "log", "speaker": "shavis",
-                                        "text": full_out,
-                                        "ts": datetime.now().isoformat(),
-                                    }))
+                            self._interrupted = False
+                            in_buf  = []
                             out_buf = []
+                            self._visemes.reset()
+                            continue
 
-                            if self._vision_close_pending:
-                                # This turn_complete IS the vision answer — close camera + release busy flag
-                                self._vision_close_pending = False
-                                self._vision_busy = False
-                                async def _cam_close():
-                                    await asyncio.sleep(2.0)
-                                    self.ui.stop_camera_stream()
-                                asyncio.create_task(_cam_close())
+                        full_in = " ".join(in_buf).strip()
+                        if full_in:
+                            self._last_out_logged = ""   # new exchange
+                            self.ui.write_log(f"You: {full_in}")
+                            self._append_session_log(f"User: {full_in}")
+                            if self._dashboard:
+                                asyncio.create_task(self._dashboard.broadcast({
+                                    "type": "log", "speaker": "user",
+                                    "text": full_in,
+                                    "ts": datetime.now().isoformat(),
+                                }))
+                        in_buf = []
 
-                            if self._go_away_pending:
-                                self._go_away_pending = False
-                                self.request_reconnect(keep_context=True, reason="session refresh")
+                        full_out = " ".join(out_buf).strip()
+                        # Second line of defence: even if a repeat slips
+                        # into a *fresh* buffer after a flush, never log the
+                        # same answer (or a tail of it) twice in a row.
+                        if full_out and len(full_out) >= _REPEAT_MIN and self._last_out_logged:
+                            if full_out in self._last_out_logged:
+                                full_out = ""
+                        if full_out:
+                            self._last_out_logged = full_out
+                            self.ui.write_log(f"{self._asst_name}: {full_out}")
+                            self._append_session_log(f"{self._asst_name}: {full_out}")
+                            if self._dashboard:
+                                asyncio.create_task(self._dashboard.broadcast({
+                                    "type": "log", "speaker": "shavis",
+                                    "text": full_out,
+                                    "ts": datetime.now().isoformat(),
+                                }))
+                        out_buf = []
 
-                    if response.tool_call:
-                        fn_responses = []
-                        for fc in response.tool_call.function_calls:
-                            print(f"[SHAVIS] 📞 {fc.name}")
-                            fr = await self._execute_tool(fc)
-                            fn_responses.append(fr)
-                        await self.session.send_tool_response(
-                            function_responses=fn_responses
-                        )
-                        await self._flush_pending_vision()
+                        if self._vision_close_pending:
+                            # This turn_complete IS the vision answer — close camera + release busy flag
+                            self._vision_close_pending = False
+                            self._vision_busy = False
+                            async def _cam_close():
+                                await asyncio.sleep(2.0)
+                                self.ui.stop_camera_stream()
+                            asyncio.create_task(_cam_close())
+
+                        if self._go_away_pending:
+                            self._go_away_pending = False
+                            self.request_reconnect(keep_context=True, reason="session refresh")
+
+                if response.tool_call:
+                    fn_responses = []
+                    for fc in response.tool_call.function_calls:
+                        print(f"[SHAVIS] 📞 {fc.name}")
+                        fr = await self._execute_tool(fc)
+                        fn_responses.append(fr)
+                    await self.session.send_tool_response(
+                        function_responses=fn_responses
+                    )
+                    await self._flush_pending_vision()
 
             # WebSocket closed cleanly (EOF) — unwind TaskGroup to reconnect smoothly.
             print("[SHAVIS] 🔄 Receive stream ended — reconnecting cleanly")
@@ -1858,7 +2085,7 @@ class ShavisLive:
 
     # ── Morning briefing ────────────────────────────────────────────────────────
 
-    async def _send_startup_briefing(self) -> None:
+    async def _send_startup_briefing(self, options: dict | None = None) -> None:
         """
         Two-phase briefing optimized for speed:
           Phase 1 — instant greeting (no tools) → speech starts in <1s
@@ -1880,7 +2107,10 @@ class ShavisLive:
 
         # Start fetching news immediately — runs in parallel while phase 1 plays
         loop = asyncio.get_event_loop()
-        news_future = loop.run_in_executor(None, _fetch_news_sync, "top world news today")
+        opts = options or {}
+        want_news = bool(opts.get("news", True))
+        news_topic = str(opts.get("news_topic") or "top world news today").strip() or "top world news today"
+        news_future = loop.run_in_executor(None, _fetch_news_sync, news_topic) if want_news else None
 
         await asyncio.sleep(0.3)
         if not self.session:
@@ -1908,8 +2138,11 @@ class ShavisLive:
                 f" Also briefly and naturally mention that {_when}: {last['summary']}"
             )
 
+        extra_note = str(opts.get("extra") or "").strip()
+        extra_clause = f" {extra_note}" if extra_note else ""
+        news_say = " and say you are fetching today's news now" if want_news else ""
         p1 = (
-            f"Greet the user warmly, mention it is {time_str}, and say you are fetching today's news now.{session_clause} "
+            f"Greet the user warmly, mention it is {time_str}{news_say}.{session_clause}{extra_clause} "
             f"Keep it to 2 short sentences max. Do not call any tools.{lang_clause}{name_clause}"
         )
 
@@ -1922,6 +2155,9 @@ class ShavisLive:
             turn_complete=True,
         )
         print("[SHAVIS] Briefing phase 1 (greeting) sent.")
+
+        if not want_news or news_future is None:
+            return
 
         # ── Phase 2: fire as soon as Phase 1 audio is done ───────────────────
         async def _deliver_news():
@@ -2187,6 +2423,77 @@ class ShavisLive:
 
     # ── main loop ───────────────────────────────────────────────────────────
 
+    def _engine_mode(self) -> str:
+        try:
+            from memory.config_manager import get_provider_mode
+            return get_provider_mode()
+        except Exception:
+            return "gemini"
+
+    def _resolve_engine_caps(self):
+        if self._engine_mode() != "pipeline":
+            return None
+        try:
+            from memory.config_manager import get_pipeline, get_provider_config, save_provider_config
+            from providers import registry
+            pipe = get_pipeline()
+            llm_id = str(pipe.get("llm") or "").strip()
+            if not llm_id:
+                raise RuntimeError("no language model is chosen")
+            missing = registry.missing_fields(llm_id, get_provider_config(llm_id))
+            if missing:
+                raise RuntimeError(f"{llm_id} needs: {', '.join(missing)}")
+            llm = registry.build(llm_id, get_provider_config(llm_id))
+            ensure = getattr(llm, "ensure_vision_known", None)
+            if ensure is not None:
+                try:
+                    seen = ensure(lambda v, _id=llm_id: save_provider_config(_id, v))
+                    self.ui.write_log(f"SYS: {llm_id} " + ("can see images." if seen else "is text only."))
+                except Exception as e:
+                    print(f"[SHAVIS] vision check skipped: {e}")
+            caps = dict(getattr(llm, "caps", {}) or {})
+            caps["audio_out"] = bool(str(pipe.get("tts") or "").strip())
+            return caps
+        except Exception as e:
+            note = (f"SYS: local engine unavailable ({e}) — using Gemini Live."
+                    if _gemini_usable() else f"SYS: local engine unavailable ({e}).")
+            if note != getattr(self, "_engine_fail_said", ""):
+                self._engine_fail_said = note
+                self.ui.write_log(note)
+            print(f"[SHAVIS] Pipeline engine unavailable: {e}")
+            return None
+
+    @asynccontextmanager
+    async def _open_session(self, live_model: str, config):
+        if self._engine_caps is None:
+            client = genai.Client(
+                api_key=_get_api_key(),
+                http_options={"api_version": "v1alpha" if self._enhanced_live else "v1beta"},
+            )
+            async with client.aio.live.connect(model=live_model, config=config) as session:
+                yield session
+            return
+        from memory.config_manager import get_pipeline, get_provider_config
+        from providers import registry
+        from providers.engine_pipeline import PipelineEngine
+        pipe = get_pipeline()
+        def part(slot):
+            pid = str(pipe.get(slot) or "").strip()
+            if not pid:
+                return None
+            cfg = dict(get_provider_config(pid))
+            cfg["log"] = self.ui.write_log
+            return registry.build(pid, cfg)
+        engine = PipelineEngine(part("llm"), part("stt"), part("tts"),
+                                config=config, log=self.ui.write_log)
+        engine.auto_turn = not self._ptt_enabled
+        self._engine = engine
+        try:
+            yield engine
+        finally:
+            self._engine = None
+            await engine.close()
+
     async def run(self):
         self._loop = asyncio.get_event_loop()
         self._reconnect_event = asyncio.Event()
@@ -2230,29 +2537,44 @@ class ShavisLive:
             print(f"[Dashboard] Disabled: {e}")
             self._dashboard = None
 
+        global LIVE_MODEL
         while True:
+            live_model = LIVE_MODEL
             try:
                 print("[SHAVIS] Connecting...")
                 self.ui.set_state("THINKING")
+                LIVE_MODEL = _gemini.live_model()
+                live_model = LIVE_MODEL
                 _resumed_with = self._resume_handle is not None
+                self._engine_caps = self._resolve_engine_caps()
+                if self._engine_caps is None and not _gemini_usable():
+                    if not getattr(self, "_no_engine_said", False):
+                        self._no_engine_said = True
+                        self.ui.write_log(
+                            "SYS: No Gemini key and no local engine set up yet — open ⚙ Settings "
+                            "→ ENGINE & PROVIDERS or add a Gemini key.")
+                    self.ui.set_state("SLEEPING")
+                    await asyncio.sleep(5)
+                    continue
+                self._no_engine_said = False
                 config = self._build_config()
 
-                # Fresh client on every reconnect — avoids stale HTTP session state
-                # v1alpha carries proactive audio; if it gets rejected we fall
-                # back to v1beta.
-                client = genai.Client(
-                    api_key=_get_api_key(),
-                    http_options={"api_version": "v1alpha" if self._enhanced_live else "v1beta"}
-                )
-
                 async with (
-                    client.aio.live.connect(model=LIVE_MODEL, config=config) as session,
+                    self._open_session(live_model, config) as session,
                     asyncio.TaskGroup() as tg,
                 ):
+                    _orig_send = session.send_client_content
+                    async def _send_and_arm(*a, **kw):
+                        res = await _orig_send(*a, **kw)
+                        self._arm_stall()
+                        return res
+                    session.send_client_content = _send_and_arm
+
                     self.session          = session
                     self.audio_in_queue   = asyncio.Queue()
                     self.out_queue        = asyncio.Queue(maxsize=200)
                     self._turn_done_event = asyncio.Event()
+                    self._rx_deadline     = None
 
                     # Reset transient state that must not carry over from a previous session
                     self._pending_vision       = None
@@ -2291,22 +2613,34 @@ class ShavisLive:
                         await self._dashboard.broadcast({"type": "status", "state": "active"})
 
                     self._reconnect_event.clear()  # ignore requests from before this session
+                    if not self._platform_notes_shown:
+                        self._platform_notes_shown = True
+                        try:
+                            from core import platform_support
+                            for _line in platform_support.describe_for_user(platform_support.detect()):
+                                self.ui.write_log(_line)
+                        except Exception as _e:
+                            print(f"[Platform] notes skipped: {_e}")
+
                     tg.create_task(self._watch_reconnect())
+                    tg.create_task(self._watch_stall())
                     tg.create_task(self._send_realtime())
                     tg.create_task(self._listen_audio())
                     tg.create_task(self._receive_audio())
                     tg.create_task(self._play_audio())
                     tg.create_task(self._run_system_monitor())
-                    tg.create_task(self._run_background_monitor())
-                    tg.create_task(self._run_proactive_mode())
+                    if self._routines is None:
+                        tg.create_task(self._run_background_monitor())
+                        tg.create_task(self._run_proactive_mode())
                     tg.create_task(self._run_sleep_watch())
                     if self._dashboard:
                         tg.create_task(self._relay_phone_audio())
+                    if self._engine is not None:
+                        tg.create_task(self._engine.warmup())
 
-                    # Morning briefing — fires once per process launch (if enabled).
-                    # Skipped in wake-word mode: it comes up asleep, and a briefing
-                    # would mean talking while "asleep".
-                    if not self._briefing_sent and get_brief_enabled() and self._awake:
+                    if self._routines is not None:
+                        self._routines.session_started(self._awake)
+                    elif not self._briefing_sent and get_brief_enabled() and self._awake:
                         self._briefing_sent = True
                         tg.create_task(self._send_startup_briefing())
 
@@ -2355,6 +2689,17 @@ class ShavisLive:
                 err_str = str(e)
                 print(f"[SHAVIS] Error ({type(e).__name__}): {e}")
                 traceback.print_exc()
+
+                if _gemini.note_live_failure(live_model, err_str):
+                    nxt = _gemini.live_model()
+                    self.ui.write_log(
+                        f"SYS: Switching to {nxt.split('/')[-1]} — previous model out of quota."
+                        if nxt != live_model else
+                        "SYS: All live models rate-limited — retrying.")
+                    self._conn_backoff = 0 if nxt != live_model else 15
+                    if nxt == live_model:
+                        await asyncio.sleep(self._conn_backoff)
+                    continue
 
                 # Turn-taking / media / thinking knobs rejected by the server
                 # (preview API drift) — drop them first, because they are the
@@ -2430,12 +2775,29 @@ class ShavisLive:
             print(f"[SHAVIS] Reconnecting in {delay}s...")
             await asyncio.sleep(delay)
 
+def _exit_process(code: int = 0) -> None:
+    import atexit
+    import os as _os
+    try:
+        atexit._run_exitfuncs()
+    except Exception:
+        pass
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    _os._exit(code)
+
+
 def main():
     ui = ShavisUI("face.png")
+    holder: dict = {}
 
     def runner():
         ui.wait_for_api_key()
         shavis = ShavisLive(ui)
+        holder["shavis"] = shavis
         try:
             asyncio.run(shavis.run())
         except KeyboardInterrupt:
@@ -2443,6 +2805,14 @@ def main():
 
     threading.Thread(target=runner, daemon=True).start()
     ui.root.mainloop()
+
+    shavis = holder.get("shavis")
+    if shavis is not None:
+        try:
+            shavis.finish()
+        except Exception as e:
+            print(f"[SHAVIS] finish: {e!r}")
+    _exit_process(0)
 
 if __name__ == "__main__":
     main()

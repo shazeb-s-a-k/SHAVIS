@@ -130,7 +130,7 @@ def save_push_to_talk_enabled(enabled: bool) -> None:
     _save_flag("push_to_talk_enabled", enabled)
 
 
-HUD_STYLES = ("face", "core")
+HUD_STYLES = ("face", "deck", "core")
 
 
 def get_hud_style() -> str:
@@ -287,6 +287,10 @@ def save_brief_enabled(enabled: bool) -> None:
 # at a different microphone. The empty string means "system default", which is
 # both the factory setting and what an unresolvable saved device falls back to —
 # so unplugging a headset degrades to the built-in speakers instead of crashing.
+
+def update_config(**fields) -> None:
+    """Set one or more top-level settings, leaving others intact."""
+    _patch_config(**fields)
 
 def _patch_config(**fields) -> None:
     """Read-modify-write one or more keys in api_keys.json.
@@ -477,3 +481,273 @@ def get_ota_skipped_version() -> str:
 
 def save_ota_skipped_version(version: str) -> None:
     _patch_config(ota_skipped_version=str(version or "").strip())
+
+def get_ui_scale() -> float:
+    try:
+        return max(0.75, min(1.5, float(load_api_keys().get("ui_scale", 1.0))))
+    except Exception:
+        return 1.0
+
+
+def save_ui_scale(scale: float) -> None:
+    _patch_config(ui_scale=round(max(0.75, min(1.5, float(scale))), 2))
+
+
+# ── Mark LVIII Providers, UI Look & Extended Settings ────────────────────────
+PROVIDER_MODE_GEMINI = "gemini"      # the conversation runs on the Live API
+PROVIDER_MODE_PIPELINE = "pipeline"  # STT -> LLM -> TTS, assembled from providers
+
+
+def _upgrade_ids(block: dict) -> dict:
+    """Give every catalog service its own id and its own stored settings.
+
+    One provider serves Ollama, OpenAI, MiniMax and a dozen more, and they used
+    to share ONE block of settings under "openai_compat" — so the fallback and
+    ② THINKING could not be two different services, picking one overwrote the
+    other's address, and an API key typed for MiniMax was sent to OpenAI after
+    a switch. Each service is now "<provider>@<entry>", e.g.
+    "openai_compat@minimax", with settings of its own.
+
+    An older config is converted as it is read, not by a migration step: the
+    shared block moves to the service its "catalog" key names (its key belonged
+    to that service and nothing else), and every reference to it follows.
+    Writing the providers block back persists it; until then nothing on disk
+    changes."""
+    creds = block.get("creds")
+    if not isinstance(creds, dict):
+        return block
+    creds = dict(creds)
+    moved: dict = {}
+    for pid, cfg in list(creds.items()):
+        if "@" in pid or not isinstance(cfg, dict):
+            continue
+        eid = str(cfg.get("catalog") or "").strip()
+        if not eid:
+            continue
+        new = f"{pid}@{eid}"
+        creds.setdefault(new, dict(cfg))
+        del creds[pid]
+        moved[pid] = new
+    if not moved:
+        return block
+    block = dict(block)
+    block["creds"] = creds
+    pipe = block.get("pipeline")
+    if isinstance(pipe, dict):
+        block["pipeline"] = {k: moved.get(v, v) for k, v in pipe.items()}
+    for key in ("sidecar", "coding"):
+        if block.get(key) in moved:
+            block[key] = moved[block[key]]
+    return block
+
+
+def get_providers() -> dict:
+    """The whole providers block, or an empty dict."""
+    val = load_api_keys().get("providers")
+    return _upgrade_ids(dict(val)) if isinstance(val, dict) else {}
+
+
+def get_provider_mode() -> str:
+    """Which engine holds the conversation. Defaults to Gemini Live."""
+    mode = str(get_providers().get("mode", "") or "").strip().lower()
+    return mode if mode in (PROVIDER_MODE_GEMINI, PROVIDER_MODE_PIPELINE) \
+        else PROVIDER_MODE_GEMINI
+
+
+def get_provider_config(provider_id: str) -> dict:
+    """Stored settings for one provider — address, model, key, limits."""
+    creds = get_providers().get("creds")
+    val = creds.get(provider_id) if isinstance(creds, dict) else None
+    return dict(val) if isinstance(val, dict) else {}
+
+
+def get_pipeline() -> dict:
+    """Which provider fills each slot of the pipeline engine."""
+    val = get_providers().get("pipeline")
+    return dict(val) if isinstance(val, dict) else {}
+
+
+def get_sidecar_provider() -> str:
+    """The provider id used for one-shot calls when Gemini cannot answer them,
+    or '' for none.
+
+    Separate from the conversation on purpose: these are different jobs with
+    different failure modes. Gemini's Live quota and its text quota are separate
+    pools, and on the free tier it is the text pool that runs out first — which
+    kills document reading, screen reasoning and code generation while the
+    conversation carries on. Being able to point only those at another model,
+    without changing the voice at all, is the cheapest useful thing this whole
+    folder does.
+    """
+    return str(get_providers().get("sidecar", "") or "").strip()
+
+
+def _patch_providers(**fields) -> None:
+    p = get_providers()
+    p.update(fields)
+    _patch_config(providers=p)
+
+
+def save_provider_mode(mode: str) -> None:
+    mode = (mode or "").strip().lower()
+    _patch_providers(mode=mode if mode in (PROVIDER_MODE_GEMINI,
+                                           PROVIDER_MODE_PIPELINE)
+                     else PROVIDER_MODE_GEMINI)
+
+
+def save_provider_config(provider_id: str, values: dict) -> None:
+    """Merge settings for one provider. Only the given keys are touched, so the
+    panel can save one field without reading and rewriting the rest."""
+    p = get_providers()
+    creds = p.get("creds")
+    if not isinstance(creds, dict):
+        creds = {}
+    cur = creds.get(provider_id)
+    cur = dict(cur) if isinstance(cur, dict) else {}
+    cur.update(values or {})
+    creds[provider_id] = cur
+    p["creds"] = creds
+    _patch_config(providers=p)
+
+
+def save_pipeline(stt: str = None, llm: str = None, tts: str = None) -> None:
+    """Set one or more pipeline slots. `None` leaves a slot alone; '' clears it."""
+    p = get_providers()
+    pipe = p.get("pipeline")
+    pipe = dict(pipe) if isinstance(pipe, dict) else {}
+    for slot, value in (("stt", stt), ("llm", llm), ("tts", tts)):
+        if value is not None:
+            pipe[slot] = str(value).strip()
+    p["pipeline"] = pipe
+    _patch_config(providers=p)
+
+
+def save_sidecar_provider(provider_id: str) -> None:
+    _patch_providers(sidecar=(provider_id or "").strip())
+
+
+def get_coding_provider() -> str:
+    """The service dev_agent writes code with, or '' to use whatever answers
+    background requests.
+
+    Its own setting because coding is the one background job where the model
+    matters most and the request is longest — somebody may well want a strong
+    coding model there and something cheap and fast for reading the screen."""
+    return str(get_providers().get("coding", "") or "").strip()
+
+
+def save_coding_provider(provider_id: str) -> None:
+    _patch_providers(coding=(provider_id or "").strip())
+
+
+def get_sidecar_first() -> bool:
+    """Whether the side-call provider is tried BEFORE Gemini rather than after.
+
+    Off by default: measured in core/gemini.py, the Gemini rungs answer a short
+    request in well under a second, and a local model on ordinary hardware does
+    not. On means something specific — 'I would rather this stayed on my
+    machine, and I accept it being slower' — so it is a choice someone makes,
+    never a default they inherit.
+    """
+    return bool(get_providers().get("sidecar_first", False))
+
+
+def save_sidecar_first(enabled: bool) -> None:
+    _patch_providers(sidecar_first=bool(enabled))
+
+
+def save_providers(mode: str = None, pipeline: dict = None, creds: dict = None,
+                   sidecar: str = None, sidecar_first: bool = None,
+                   coding: str = None) -> None:
+    """Write the whole providers block in ONE file write.
+
+    The settings panel used to call five setters in a row — one per provider's
+    credentials, then the mode, then the pipeline, then the two side-call
+    keys — and every one of them was a separate read-modify-write of
+    api_keys.json. Five reads and five writes of the same file, in sequence,
+    while the panel's own APPLY was already triggering a reconnect that makes
+    main.py write to it too. Any interleaving loses whichever key was written
+    first, and the one people noticed was the mode: set MY OWN SETUP, save,
+    reopen, and it says Gemini again.
+
+    `None` leaves a section alone; `creds` is merged per provider so a panel
+    that only edited one does not have to send the others.
+    """
+    ensure_config_dir()
+    data = _read_for_write()
+
+    block = data.get("providers")
+    block = _upgrade_ids(dict(block)) if isinstance(block, dict) else {}
+
+    if mode is not None:
+        m = str(mode).strip().lower()
+        block["mode"] = m if m in (PROVIDER_MODE_GEMINI,
+                                   PROVIDER_MODE_PIPELINE) else PROVIDER_MODE_GEMINI
+    if pipeline is not None:
+        current = block.get("pipeline")
+        current = dict(current) if isinstance(current, dict) else {}
+        current.update({k: str(v or "").strip() for k, v in pipeline.items()})
+        block["pipeline"] = current
+    if creds is not None:
+        store = block.get("creds")
+        store = dict(store) if isinstance(store, dict) else {}
+        for pid, values in (creds or {}).items():
+            one = store.get(pid)
+            one = dict(one) if isinstance(one, dict) else {}
+            one.update(values or {})
+            store[pid] = one
+        block["creds"] = store
+    if sidecar is not None:
+        block["sidecar"] = str(sidecar or "").strip()
+    if sidecar_first is not None:
+        block["sidecar_first"] = bool(sidecar_first)
+    if coding is not None:
+        block["coding"] = str(coding or "").strip()
+
+    data["providers"] = block
+    _write_config(data)
+
+
+# ── Mark 58: how the interface looks (gui/look.py) ───────────────────────────
+# One dict under "ui_look", so a new option is one default here and nothing
+# else; an unknown or broken value falls back to its default, never an error.
+UI_LOOK_DEFAULTS = {
+    "panels": "hud",        # hud | classic
+    "motion": "full",       # full | calm | off
+    "backdrop": "grid",     # grid | hex | stars | plain
+    "glow": 70,             # 0-100
+    "glass": 55,            # 0-100: how solid the panels are
+    "parallax": True,
+    "scanlines": True,
+    "boot": True,
+    "modules": {"systems": True, "windows": True, "network": True,
+                "status": True, "tasks": True},
+}
+_UI_LOOK_CHOICES = {"panels": ("hud", "classic"), "motion": ("full", "calm", "off"),
+                    "backdrop": ("grid", "hex", "stars", "plain")}
+
+
+def get_ui_look() -> dict:
+    raw = load_api_keys().get("ui_look")
+    raw = raw if isinstance(raw, dict) else {}
+    out = {}
+    for k, dv in UI_LOOK_DEFAULTS.items():
+        v = raw.get(k, dv)
+        if k in _UI_LOOK_CHOICES:
+            v = str(v).lower()
+            v = v if v in _UI_LOOK_CHOICES[k] else dv
+        elif isinstance(dv, bool):
+            v = bool(v) if isinstance(v, (bool, int)) else dv
+        elif isinstance(dv, int):
+            try:
+                v = max(0, min(100, int(v)))
+            except (TypeError, ValueError):
+                v = dv
+        elif isinstance(dv, dict):
+            v = {m: bool(v.get(m, on)) if isinstance(v, dict) else on for m, on in dv.items()}
+        out[k] = v
+    return out
+
+
+def save_ui_look(look: dict) -> None:
+    _save_flag("ui_look", {k: look[k] for k in UI_LOOK_DEFAULTS if k in look})

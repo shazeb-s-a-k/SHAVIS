@@ -1,7 +1,7 @@
 # ⚙️ S.H.A.V.I.S. — Super Intelligence
 ### Real-Time Cross-Platform Voice & Vision AI Assistant — By Shazeb Anwar Khan
 
-A real-time voice & vision AI assistant that can hear, see, scan, speak, and control your computer — on Windows, macOS, and Linux. Powered by the Gemini Live API for native audio streaming, an articulated 3D holographic avatar, a 3,700+ skill store, and 30 modular plugins with zero subscriptions.
+A real-time voice & vision AI assistant that can hear, see, scan, speak, and control your computer — on Windows, macOS, and Linux. Powered by the Gemini Live API for native audio streaming (plus optional local Ollama/Whisper/Piper providers), an articulated 3D holographic avatar & animated Arc/Reactor HUDs, a 3,800+ skill store, autonomous routines & background agents, and 30 modular plugins.
 
 ---
 
@@ -34,7 +34,18 @@ On top of voice conversation, SHAVIS sees your **Screen**, **Webcam**, **Whitebo
 
 ---
 
-## 🆕 What's New in SHAVIS
+## 🆕 What's New in SHAVIS SI v2.2.0
+
+- **◈ Look Studio & Living HUD Animations**: Choose between **3D Avatar Face**, **Arc Core** (bearing scale, live CPU/MEM arcs, radar sweep, tilted orbits, 60-bar circular spectrum), and **3D Depth-Cued Gyro Reactor**, plus selectable **Grid / Hex / Starfield / Plain** backdrops, animated panel connector pulses, cursor parallax, startup wipe reveal, scanlines, and Motion (`Full / Calm / Still`) controls (`◈ LOOK`).
+- **📊 Ring Gauges, Windows Switcher & Tasks Panel**: 2×2 **Ring Gauges** (`CPU`, `MEM`, `GPU`, `DISK`), live **Network Sparkline**, **Open Windows (`WINDOWS`)** quick-focus tiles, and an interactive **Tasks / Routines** sidebar panel.
+- **🪟 Window Control (`window_control`) & Semantic App Matching**: Minimize, maximize, restore, snap left/right, move across monitors, focus apps by name, adjust per-app volume, or launch any installed app semantically (`core/installed_apps.py`).
+- **🌤️ Live MET Norway Weather (`weather_report`) & HUD Video Player (`video_player`)**: Real live forecast numbers (temp, feels-like, rain %, wind, sunrise/sunset) and integrated center-HUD video/image playback with seek, pause, and auto-mic mute sync.
+- **🤖 Autonomous Routines & Cited Background Tasks**: Voice-scheduled recurring/one-shot **Routines + Quiet Hours** (`routines`) and checkpointed **Deep Research / General Background Agents** (`background_tasks`) with exact page-verified quotes.
+- **🔒 PBKDF2 PIN Lock Screen (`Ctrl+L`) & Engine Providers**: Salted PBKDF2 Unlock PIN (`LockScreen` gating mic/routines while locked) plus optional **Engine & Providers** switcher (Gemini Live or Ollama / LM Studio / Groq / Whisper / Piper).
+
+---
+
+## 🆕 Core SHAVIS Highlights
 
 No hardcoded language, no GPU requirement, no new dependencies — identical on Windows, macOS and Linux.
 
