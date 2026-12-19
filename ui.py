@@ -178,6 +178,7 @@ class _SysMetrics:
         self.net  = 0.0
         self.gpu  = -1.0
         self.tmp  = -1.0
+        self.disk = -1.0
         self._lock = threading.Lock()
         self._last_net = psutil.net_io_counters()
         self._last_net_t = time.time()
@@ -210,7 +211,8 @@ class _SysMetrics:
         self._last_net   = nc
         self._last_net_t = now
 
-        # Refresh GPU & temp every 2nd cycle (~4s), starting immediately on cycle 1.
+        # Refresh GPU & temp every 2nd cycle (~4s), Disk I/O every cycle (~2s).
+        disk = self._get_disk()
         self._slow_tick = (self._slow_tick + 1) % 2
         if self._slow_tick == 1:
             gpu = self._get_gpu()
@@ -220,11 +222,19 @@ class _SysMetrics:
             tmp = self.tmp
 
         with self._lock:
-            self.cpu = cpu
-            self.mem = mem
-            self.net = net
-            self.gpu = gpu
-            self.tmp = tmp
+            self.cpu  = cpu
+            self.mem  = mem
+            self.net  = net
+            self.gpu  = gpu
+            self.tmp  = tmp
+            self.disk = disk
+
+    def _get_disk(self) -> float:
+        try:
+            from actions.system_monitor import get_disk_usage
+            return float(get_disk_usage())
+        except Exception:
+            return -1.0
 
     def _get_gpu(self) -> float:
         try:
@@ -243,11 +253,12 @@ class _SysMetrics:
     def snapshot(self) -> dict:
         with self._lock:
             return {
-                "cpu": self.cpu,
-                "mem": self.mem,
-                "net": self.net,
-                "gpu": self.gpu,
-                "tmp": self.tmp,
+                "cpu":  self.cpu,
+                "mem":  self.mem,
+                "net":  self.net,
+                "gpu":  self.gpu,
+                "tmp":  self.tmp,
+                "disk": self.disk,
             }
 
 
@@ -5745,12 +5756,24 @@ class MainWindow(QMainWindow):
             self._g_gpu.set_value(gpu, f"{gpu:.0f}%")
         else:
             self._g_gpu.set_value(0, "N/A")
+        disk = snap.get("disk", -1.0)
+        if disk >= 0:
+            self._g_disk.set_value(disk, f"{disk:.0f}%")
+        else:
+            self._g_disk.set_value(0, "N/A")
         try:
             root_path = Path(sys.executable).anchor or "/" if _OS == "Windows" else "/"
             du = psutil.disk_usage(root_path)
-            self._g_disk.set_value(du.percent, f"{du.percent:.0f}%")
+            used_gb = du.used / (1024 ** 3)
+            tot_gb = du.total / (1024 ** 3)
+            free_gb = du.free / (1024 ** 3)
+            io_txt = f"{disk:.0f}%" if disk >= 0 else "N/A"
+            self._g_disk.setToolTip(
+                f"Live Disk Activity: {io_txt}\n"
+                f"Drive {root_path}: {used_gb:.1f} / {tot_gb:.1f} GB used ({du.percent:.0f}% full, {free_gb:.1f} GB free)"
+            )
         except Exception:
-            self._g_disk.set_value(0, "N/A")
+            pass
 
         self._net_panel.set_code(net_str)
         self._net_spark.push(net)

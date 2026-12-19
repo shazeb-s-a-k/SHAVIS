@@ -113,7 +113,7 @@ def _nvml_temp() -> float:
 
 # ── Windows PDH Performance Counters (AMD / Intel / NVIDIA + Thermal Zones) ─
 class _WindowsPdhProbe:
-    """Cached pure-ctypes reader for Windows GPU Engine % & Thermal Zone °C."""
+    """Cached pure-ctypes reader for Windows GPU Engine %, Thermal Zone °C, & Disk Active %."""
 
     def __init__(self) -> None:
         self._init_attempted = False
@@ -122,9 +122,11 @@ class _WindowsPdhProbe:
         self._hq = None
         self._hc_gpu = None
         self._hc_tmp = None
+        self._hc_disk = None
         self._primed = False
         self._wintypes = None
         self._item_cls = None
+        self._val_cls = None
 
     def _ensure_init(self) -> bool:
         if _OS != "Windows":
@@ -161,7 +163,11 @@ class _WindowsPdhProbe:
             has_tmp = pdh.PdhAddEnglishCounterW(
                 hq, r"\Thermal Zone Information(*)\Temperature", None, ctypes.byref(hc_tmp)
             ) == 0
-            if not has_gpu and not has_tmp:
+            hc_disk = wintypes.HANDLE()
+            has_disk = pdh.PdhAddEnglishCounterW(
+                hq, r"\PhysicalDisk(_Total)\% Disk Time", None, ctypes.byref(hc_disk)
+            ) == 0
+            if not has_gpu and not has_tmp and not has_disk:
                 pdh.PdhCloseQuery(hq)
                 return False
 
@@ -170,13 +176,28 @@ class _WindowsPdhProbe:
             self._hq = hq
             self._hc_gpu = hc_gpu if has_gpu else None
             self._hc_tmp = hc_tmp if has_tmp else None
+            self._hc_disk = hc_disk if has_disk else None
             self._wintypes = wintypes
             self._item_cls = _FmtItem
+            self._val_cls = _FmtVal
             self._ok = True
             return True
         except Exception:
             self._ok = False
             return False
+
+    def _read_scalar(self, hc) -> float:
+        if not hc or not self._pdh or not self._val_cls:
+            return -1.0
+        try:
+            val = self._val_cls()
+            # PDH_FMT_DOUBLE = 0x00000200
+            if self._pdh.PdhGetFormattedCounterValue(hc, 0x00000200, None, ctypes.byref(val)) == 0:
+                if val.CStatus == 0:
+                    return float(val.doubleValue)
+        except Exception:
+            pass
+        return -1.0
 
     def _read_array(self, hc) -> list[tuple[str, float]]:
         if not hc or not self._pdh:
@@ -203,22 +224,21 @@ class _WindowsPdhProbe:
                 out.append((arr[i].szName or "", float(arr[i].FmtValue.doubleValue)))
         return out
 
-    def sample(self) -> tuple[float, float]:
-        """Return (gpu_percent, thermal_zone_c); unavailable fields are -1.0."""
+    def sample(self) -> tuple[float, float, float]:
+        """Return (gpu_percent, thermal_zone_c, disk_active_percent); unavailable = -1.0."""
         if not self._ensure_init():
-            return -1.0, -1.0
+            return -1.0, -1.0, -1.0
         try:
             if not self._primed:
                 time.sleep(0.06)
                 self._primed = True
             if self._pdh.PdhCollectQueryData(self._hq) != 0:
-                return -1.0, -1.0
+                return -1.0, -1.0, -1.0
 
             gpu = -1.0
             if self._hc_gpu is not None:
                 items = self._read_array(self._hc_gpu)
                 if items:
-                    # Sum per (adapter luid, engtype) and take peak engine load (Task Manager model)
                     by_eng: dict[tuple[str, str], float] = {}
                     for name, val in items:
                         m = re.search(r"luid_(0x[0-9a-fA-F_]+).*?engtype_([^_\\]+)", name)
@@ -237,20 +257,26 @@ class _WindowsPdhProbe:
                 if cands:
                     tmp = max(cands)
 
-            return gpu, tmp
+            disk = -1.0
+            if self._hc_disk is not None:
+                raw_d = self._read_scalar(self._hc_disk)
+                if raw_d >= 0.0:
+                    disk = max(0.0, min(100.0, raw_d))
+
+            return gpu, tmp, disk
         except Exception:
-            return -1.0, -1.0
+            return -1.0, -1.0, -1.0
 
 
 _pdh_probe = _WindowsPdhProbe()
 _pdh_cache_t = 0.0
-_pdh_cache_vals = (-1.0, -1.0)
+_pdh_cache_vals = (-1.0, -1.0, -1.0)
 
 
-def _sample_pdh() -> tuple[float, float]:
+def _sample_pdh_all() -> tuple[float, float, float]:
     global _pdh_cache_t, _pdh_cache_vals
     if _OS != "Windows":
-        return -1.0, -1.0
+        return -1.0, -1.0, -1.0
     with _probe_lock:
         now = time.monotonic()
         if (now - _pdh_cache_t) < 1.5 and _pdh_cache_t > 0.0:
@@ -258,6 +284,11 @@ def _sample_pdh() -> tuple[float, float]:
         _pdh_cache_vals = _pdh_probe.sample()
         _pdh_cache_t = now
         return _pdh_cache_vals
+
+
+def _sample_pdh() -> tuple[float, float]:
+    gpu, tmp, _ = _sample_pdh_all()
+    return gpu, tmp
 
 
 # ── AMD ADL (atiadlxx.dll) reader for Radeon GPU Temp & Activity ─────────────
@@ -503,6 +534,39 @@ def get_temp_c() -> float:
     return -1.0
 
 
+_disk_io_prev = None
+_disk_io_prev_t = 0.0
+_disk_io_lock = threading.Lock()
+
+
+def get_disk_usage() -> float:
+    """Return real-time disk I/O active utilization % (0.0–100.0, matching Task Manager)."""
+    if _OS == "Windows":
+        _, _, pdh_disk = _sample_pdh_all()
+        if pdh_disk >= 0.0:
+            return pdh_disk
+
+    global _disk_io_prev, _disk_io_prev_t
+    try:
+        cur = psutil.disk_io_counters()
+        if cur is None:
+            return -1.0
+        now = time.monotonic()
+        with _disk_io_lock:
+            prev, prev_t = _disk_io_prev, _disk_io_prev_t
+            _disk_io_prev, _disk_io_prev_t = cur, now
+        if prev is None or (now - prev_t) <= 0.05:
+            return 0.0
+        dt_ms = (now - prev_t) * 1000.0
+        if hasattr(cur, "busy_time") and hasattr(prev, "busy_time"):
+            d_busy = max(0.0, float(cur.busy_time - prev.busy_time))
+            return max(0.0, min(100.0, (d_busy / dt_ms) * 100.0))
+        d_rw = max(0.0, float((cur.read_time - prev.read_time) + (cur.write_time - prev.write_time)))
+        return max(0.0, min(100.0, (d_rw / dt_ms) * 100.0))
+    except Exception:
+        return -1.0
+
+
 def _get_gpu_usage() -> float:
     return get_gpu_usage()
 
@@ -517,6 +581,7 @@ def get_system_status() -> dict:
     ram  = psutil.virtual_memory()
     temp = get_temp_c()
     gpu  = get_gpu_usage()
+    disk = get_disk_usage()
 
     boot_time   = psutil.boot_time()
     uptime_secs = time.time() - boot_time
@@ -524,14 +589,15 @@ def get_system_status() -> dict:
     uptime_m    = int((uptime_secs % 3600) // 60)
 
     return {
-        "cpu_percent":   round(cpu, 1),
-        "ram_percent":   round(ram.percent, 1),
-        "ram_used_gb":   round(ram.used   / 1024 ** 3, 1),
-        "ram_total_gb":  round(ram.total  / 1024 ** 3, 1),
-        "cpu_temp_c":    round(temp, 1) if temp > 0 else None,
-        "gpu_percent":   round(gpu,  1) if gpu  >= 0 else None,
-        "uptime":        f"{uptime_h}h {uptime_m}m",
-        "process_count": len(psutil.pids()),
+        "cpu_percent":     round(cpu, 1),
+        "ram_percent":     round(ram.percent, 1),
+        "ram_used_gb":     round(ram.used   / 1024 ** 3, 1),
+        "ram_total_gb":    round(ram.total  / 1024 ** 3, 1),
+        "cpu_temp_c":      round(temp, 1) if temp > 0 else None,
+        "gpu_percent":     round(gpu,  1) if gpu  >= 0 else None,
+        "disk_io_percent": round(disk, 1) if disk >= 0 else None,
+        "uptime":          f"{uptime_h}h {uptime_m}m",
+        "process_count":   len(psutil.pids()),
     }
 
 
