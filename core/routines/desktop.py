@@ -17,7 +17,9 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 
-_BASE = Path(__file__).resolve().parent.parent.parent
+from core.paths import data_dir, routines_file
+
+_BASE = data_dir()
 _lock = threading.Lock()
 _engine = None
 
@@ -34,7 +36,7 @@ DEFAULT_FOCUSES = [
 
 
 def routines_path() -> Path:
-    return _BASE / "memory" / "routines.json"
+    return routines_file()
 
 
 def seed_defaults(engine, brief_enabled: bool) -> None:

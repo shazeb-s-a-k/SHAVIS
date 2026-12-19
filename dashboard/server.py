@@ -35,7 +35,10 @@ try:
 except Exception:
     pass
 
-BASE_DIR    = Path(__file__).resolve().parent.parent
+from core.paths import api_keys_file, certs_dir, data_dir, resource, uploads_dir
+
+BASE_DIR    = resource()
+DATA_DIR    = data_dir()
 STATIC_DIR  = Path(__file__).parent / "static"
 PORT        = 8000
 MAX_UPLOAD_MB = 500
@@ -43,17 +46,7 @@ MAX_UPLOAD_MB = 500
 
 def _make_uploads_dir() -> Path:
     """Return (and create) the cross-platform uploads folder."""
-    for candidate in [
-        Path.home() / "Downloads" / "SHAVIS Uploads",
-        Path.home() / "Documents" / "SHAVIS Uploads",
-        BASE_DIR / "uploads",
-    ]:
-        try:
-            candidate.mkdir(parents=True, exist_ok=True)
-            return candidate
-        except Exception:
-            pass
-    return BASE_DIR / "uploads"
+    return uploads_dir()
 
 
 UPLOADS_DIR = _make_uploads_dir()
@@ -61,7 +54,7 @@ UPLOADS_DIR = _make_uploads_dir()
 def _get_gemini_key() -> str | None:
     try:
         import json as _json
-        with open(BASE_DIR / "config" / "api_keys.json", "r", encoding="utf-8") as f:
+        with open(api_keys_file(), "r", encoding="utf-8") as f:
             return _json.load(f).get("gemini_api_key")
     except Exception:
         return None
@@ -373,7 +366,7 @@ def _ensure_certs() -> bool:
     Returns True when a usable pair exists afterwards; False leaves the caller on
     plain HTTP, which still works — the QR code simply encodes http:// instead.
     """
-    certs = BASE_DIR / "config" / "certs"
+    certs = certs_dir()
     key_p = certs / "shavis.key"
     crt_p = certs / "shavis.crt"
     if key_p.exists() and crt_p.exists():
@@ -484,7 +477,7 @@ class DashboardServer:
 
     @staticmethod
     def _ssl_enabled() -> bool:
-        certs = BASE_DIR / "config" / "certs"
+        certs = certs_dir()
         return (certs / "shavis.key").exists() and (certs / "shavis.crt").exists()
 
     def get_url(self) -> str:
@@ -843,8 +836,8 @@ class DashboardServer:
         """Second HTTPS server on PORT+1 sharing the same app and in-memory state.
         Chrome HTTPS-upgrades any bare IP:PORT the user types, so this port also needs TLS.
         User types IP:8001 → Chrome tries https → self-signed cert warning → accept once → done."""
-        ssl_key  = BASE_DIR / "config" / "certs" / "shavis.key"
-        ssl_cert = BASE_DIR / "config" / "certs" / "shavis.crt"
+        ssl_key  = certs_dir() / "shavis.key"
+        ssl_cert = certs_dir() / "shavis.crt"
         asyncio.get_event_loop().run_in_executor(None, _ensure_network_access, PORT + 1)
         cfg = uvicorn.Config(
             self.app, host="0.0.0.0", port=PORT + 1, log_level="warning",
@@ -867,8 +860,8 @@ class DashboardServer:
         _ensure_certs()
 
         use_ssl  = self._ssl_enabled()
-        ssl_key  = BASE_DIR / "config" / "certs" / "shavis.key"
-        ssl_cert = BASE_DIR / "config" / "certs" / "shavis.crt"
+        ssl_key  = certs_dir() / "shavis.key"
+        ssl_cert = certs_dir() / "shavis.crt"
 
         if use_ssl:
             asyncio.create_task(self._serve_alias())

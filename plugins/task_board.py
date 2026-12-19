@@ -11,7 +11,10 @@ import sys
 import time
 from pathlib import Path
 
-DATA_FILE = Path(__file__).resolve().parent / "tasks_data.json"
+from core.paths import ensure_migrated, plugin_data
+
+ensure_migrated()
+DATA_FILE = plugin_data("tasks_data.json")
 
 PLUGIN = {
     "name": "task_board",

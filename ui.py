@@ -63,24 +63,21 @@ _LEFT_W  = 252
 _RIGHT_W = 374
 
 
+from core.paths import api_keys_file, config_dir, data_dir, ensure_migrated, resource
+
+
 def _base_dir() -> Path:
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).parent
-    return Path(__file__).resolve().parent
+    return data_dir()
+
 
 def _resource_dir() -> Path:
-    if getattr(sys, "frozen", False):
-        meipass = getattr(sys, "_MEIPASS", None)
-        if meipass:
-            p = Path(meipass)
-            if (p / "core").is_dir():
-                return p
-        return Path(sys.executable).parent
-    return Path(__file__).resolve().parent
+    return resource()
 
+
+ensure_migrated()
 BASE_DIR   = _base_dir()
-CONFIG_DIR = BASE_DIR / "config"
-API_FILE   = CONFIG_DIR / "api_keys.json"
+CONFIG_DIR = config_dir()
+API_FILE   = api_keys_file()
 
 
 def _read_full_config() -> dict:
@@ -2428,10 +2425,8 @@ class ExtraSettingsOverlay(QWidget):
         lay.addWidget(self.sleep_combo)
 
         
-        import json
-        from pathlib import Path
         try:
-            api_file = Path(__file__).resolve().parent / "config" / "api_keys.json"
+            api_file = API_FILE
             if api_file.exists():
                 data = json.loads(api_file.read_text(encoding="utf-8"))
                 if "gemini_api_key" in data:
@@ -2441,7 +2436,8 @@ class ExtraSettingsOverlay(QWidget):
             
         def _save_api_key():
             try:
-                api_file = Path(__file__).resolve().parent / "config" / "api_keys.json"
+                api_file = API_FILE
+                api_file.parent.mkdir(parents=True, exist_ok=True)
                 data = {}
                 if api_file.exists():
                     data = json.loads(api_file.read_text(encoding="utf-8"))
@@ -3855,9 +3851,9 @@ class MemoryOverlay(_HudOverlay):
 
         rows = all_entries_for_ui()
 
-        cap = QLabel(f"{len(rows)} stored facts — newest first. "
-                     f"Nothing here is sent anywhere; it lives in "
-                     f"memory/long_term.json on this machine.")
+        mem_path = data_dir() / "memory" / "long_term.json"
+        cap = QLabel(f"{len(rows)} stored facts — newest first.\n"
+                     f"Standard persistent store: {mem_path}")
         cap.setWordWrap(True)
         cap.setFont(QFont("Courier New", 7))
         cap.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
@@ -3917,6 +3913,19 @@ class MemoryOverlay(_HudOverlay):
             scroll.setWidget(inner)
             self._lay.addWidget(scroll)
 
+        btn_row = QHBoxLayout(); btn_row.setSpacing(8)
+        open_dir = QPushButton("📁  OPEN DATA FOLDER")
+        open_dir.setFixedHeight(30)
+        open_dir.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        open_dir.setCursor(Qt.CursorShape.PointingHandCursor)
+        open_dir.setStyleSheet(f"""
+            QPushButton {{ background: transparent; color: {C.PRI};
+                border: 1px solid {C.BORDER_B}; border-radius: 3px; padding: 0 10px; }}
+            QPushButton:hover {{ background: {C.PRI_GHO}; color: {C.WHITE}; }}
+        """)
+        open_dir.clicked.connect(self._open_data_folder)
+        btn_row.addWidget(open_dir)
+
         close = QPushButton("CLOSE")
         close.setFixedHeight(30)
         close.setFont(QFont("Courier New", 9))
@@ -3927,13 +3936,28 @@ class MemoryOverlay(_HudOverlay):
             QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
         """)
         close.clicked.connect(self.hide)
-        self._lay.addWidget(close)
+        btn_row.addWidget(close, 1)
+        self._lay.addLayout(btn_row)
 
         self._settle(before)
         # …and again once Qt has polished the new children, because the size
         # hint is not final until then. Harmless when the first pass already
         # got it right: _settle is idempotent.
         QTimer.singleShot(0, lambda g=before: self._settle(g))
+
+    def _open_data_folder(self):
+        try:
+            from core.paths import ensure_data_dirs
+            ensure_data_dirs()
+            target = str(data_dir())
+            if platform.system() == "Windows":
+                os.startfile(target)
+            elif platform.system() == "Darwin":
+                subprocess.Popen(["open", target])
+            else:
+                subprocess.Popen(["xdg-open", target])
+        except Exception as e:
+            print(f"[MemoryOverlay] Could not open data folder: {e}")
 
     def _forget(self, category: str, key: str):
         from memory.memory_manager import forget

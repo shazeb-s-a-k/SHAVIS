@@ -36,26 +36,20 @@ except Exception:
     HoloAvatar = None
 
 
+from core.paths import api_keys_file, config_dir, data_dir, resource
+
+
 def _base_dir() -> Path:
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).parent
-    return Path(__file__).resolve().parent.parent
+    return data_dir()
 
 
 def _resource_dir() -> Path:
-    if getattr(sys, "frozen", False):
-        meipass = getattr(sys, "_MEIPASS", None)
-        if meipass:
-            p = Path(meipass)
-            if (p / "core").is_dir():
-                return p
-        return Path(sys.executable).parent
-    return Path(__file__).resolve().parent.parent
+    return resource()
 
 
 BASE_DIR   = _base_dir()
-CONFIG_DIR = BASE_DIR / "config"
-API_FILE   = CONFIG_DIR / "api_keys.json"
+CONFIG_DIR = config_dir()
+API_FILE   = api_keys_file()
 
 
 def _read_full_config() -> dict:

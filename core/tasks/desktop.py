@@ -15,22 +15,29 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 
-_BASE = Path(__file__).resolve().parent.parent.parent
+from core.paths import (
+    data_dir,
+    reports_dir as _reports_dir,
+    resource,
+    tasks_dir as _tasks_dir,
+)
+
+_BASE = data_dir()
 _lock = threading.Lock()
 _engine = None
 _player = None
 
 
 def tasks_dir() -> Path:
-    return _BASE / "memory" / "tasks"
+    return _tasks_dir()
 
 
 def reports_dir() -> Path:
-    return _BASE / "reports"
+    return _reports_dir()
 
 
 def agents_dir() -> Path:
-    return _BASE / "agents"
+    return resource("agents")
 
 
 def _max_parallel() -> int:

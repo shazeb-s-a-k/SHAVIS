@@ -34,6 +34,18 @@ On top of voice conversation, SHAVIS sees your **Screen**, **Webcam**, **Whitebo
 
 ---
 
+## 🆕 What's New in SHAVIS SI v2.2.1
+
+- **💾 Standard Persistent User Data Location & Automatic Migration**:
+  - User memories (`memory/long_term.json`), API keys & DSP calibration (`config/api_keys.json`), routines, tasks, certs, custom skills, and plugin states now live in a single canonical OS folder — separate from installed binaries so portable `.exe`, `SHAVIS-Setup-x64.exe` installs, OTA updates, and uninstalls never scatter or lose your data:
+    - **Windows**: `%LOCALAPPDATA%\SHAVIS`
+    - **macOS**: `~/Library/Application Support/SHAVIS`
+    - **Linux**: `$XDG_DATA_HOME/SHAVIS` (or `~/.local/share/SHAVIS`)
+  - **Auto-Migration on Startup**: Existing portable folders and older `%LOCALAPPDATA%\Programs\SHAVIS` installs are automatically merged non-destructively into the canonical store (`SHAVIS_DATA_DIR` env override or an empty `.portable` file next to `SHAVIS.exe` remain supported for portable USB use).
+  - **`📁 OPEN DATA FOLDER`**: Added directly to the Memory HUD panel (`What SHAVIS Remembers`).
+
+---
+
 ## 🆕 What's New in SHAVIS SI v2.2.0
 
 - **◈ Look Studio & Living HUD Animations**: Choose between **3D Avatar Face**, **Arc Core** (bearing scale, live CPU/MEM arcs, radar sweep, tilted orbits, 60-bar circular spectrum), and **3D Depth-Cued Gyro Reactor**, plus selectable **Grid / Hex / Starfield / Plain** backdrops, animated panel connector pulses, cursor parallax, startup wipe reveal, scanlines, and Motion (`Full / Calm / Still`) controls (`◈ LOOK`).

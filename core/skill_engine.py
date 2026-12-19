@@ -24,15 +24,16 @@ from pathlib import Path
 from typing import Callable, Optional
 
 
+from core.paths import custom_skills_dir, data_dir, resource, skills_db_file
+
+
 def _base_dir() -> Path:
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).parent
-    return Path(__file__).resolve().parent.parent
+    return data_dir()
 
 
-SKILLS_DIR = _base_dir() / "skills"
-CUSTOM_DIR = SKILLS_DIR / "custom"
-DB_PATH    = SKILLS_DIR / "skills.db"
+SKILLS_DIR = resource("skills")
+CUSTOM_DIR = custom_skills_dir()
+DB_PATH    = skills_db_file()
 
 CATEGORIES = [
     "All",
@@ -545,6 +546,14 @@ class SkillEngine:
         self._lock = threading.RLock()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.custom_dir.mkdir(parents=True, exist_ok=True)
+        # Seed persistent skills.db from bundled resource on first launch
+        if not self.db_path.exists():
+            seed_db = resource("skills", "skills.db")
+            if seed_db.is_file():
+                try:
+                    shutil.copy2(seed_db, self.db_path)
+                except Exception:
+                    pass
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:

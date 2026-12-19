@@ -19,11 +19,13 @@ from PyQt6.QtWidgets import (
     QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget,
 )
 
+from core.paths import ensure_migrated, plugin_data
 from core.si_theme import (
     animate_window_fade_in, apply_window_branding, build_plugin_stylesheet, derive_palette,
 )
 
-DATA_FILE = Path(__file__).resolve().parent / "tasks_data.json"
+ensure_migrated()
+DATA_FILE = plugin_data("tasks_data.json")
 
 
 class TaskBoardHUD(QWidget):

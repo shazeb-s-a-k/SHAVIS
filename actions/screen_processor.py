@@ -36,14 +36,15 @@ except ImportError:
     _PIL = False
 
 
+from core.paths import api_keys_file, data_dir
+
+
 def _base_dir() -> Path:
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).parent
-    return Path(__file__).resolve().parent.parent
+    return data_dir()
 
 
 _BASE        = _base_dir()
-_CONFIG_PATH = _BASE / "config" / "api_keys.json"
+_CONFIG_PATH = api_keys_file()
 
 
 def _load_config() -> dict:

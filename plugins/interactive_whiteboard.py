@@ -34,7 +34,10 @@ PLUGIN = {
     }
 }
 
-STATE_FILE = Path(__file__).parent / "whiteboard_state.json"
+from core.paths import ensure_migrated, plugin_data
+
+ensure_migrated()
+STATE_FILE = plugin_data("whiteboard_state.json")
 UI_SCRIPT = Path(__file__).parent / "_whiteboard_ui.py"
 
 def _ensure_state():

@@ -30,7 +30,10 @@ PLUGIN = {
     }
 }
 
-STATE_FILE = Path(__file__).resolve().parent / "learning_state.json"
+from core.paths import ensure_migrated, plugin_data
+
+ensure_migrated()
+STATE_FILE = plugin_data("learning_state.json")
 
 def _ensure_state():
     if not STATE_FILE.exists():

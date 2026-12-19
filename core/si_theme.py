@@ -16,21 +16,15 @@ from pathlib import Path
 from typing import Optional
 
 
+from core.paths import api_keys_file, data_dir, resource
+
+
 def _base_dir() -> Path:
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).parent
-    return Path(__file__).resolve().parent.parent
+    return data_dir()
 
 
 def _resource_dir() -> Path:
-    if getattr(sys, "frozen", False):
-        meipass = getattr(sys, "_MEIPASS", None)
-        if meipass:
-            p = Path(meipass)
-            if (p / "core").is_dir():
-                return p
-        return Path(sys.executable).parent
-    return Path(__file__).resolve().parent.parent
+    return resource()
 
 
 APP_USER_MODEL_ID = "ShazebAnwarKhan.SHAVIS.Assistant.1"

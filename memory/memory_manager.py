@@ -6,14 +6,16 @@ from pathlib import Path
 import sys
 
 
+from core.paths import data_dir, long_term_memory_file, ensure_migrated
+
+
 def get_base_dir() -> Path:
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).parent
-    return Path(__file__).resolve().parent.parent
+    return data_dir()
 
 
+ensure_migrated()
 BASE_DIR         = get_base_dir()
-MEMORY_PATH      = BASE_DIR / "memory" / "long_term.json"
+MEMORY_PATH      = long_term_memory_file()
 _lock            = Lock()
 MAX_VALUE_LENGTH = 380
 

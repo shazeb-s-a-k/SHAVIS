@@ -34,15 +34,15 @@ def _configure_pyautogui(module) -> None:
 pyautogui = LazyModule("pyautogui", _configure_pyautogui)
 pyperclip = LazyModule("pyperclip")
 
+from core.paths import api_keys_file, data_dir, long_term_memory_file
+
 def _base_dir() -> Path:
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).parent
-    return Path(__file__).resolve().parent.parent
+    return data_dir()
 
 
 _BASE         = _base_dir()
-_CONFIG_PATH  = _BASE / "config" / "api_keys.json"
-_MEMORY_PATH  = _BASE / "memory" / "long_term.json"
+_CONFIG_PATH  = api_keys_file()
+_MEMORY_PATH  = long_term_memory_file()
 
 def _load_config() -> dict:
     try:

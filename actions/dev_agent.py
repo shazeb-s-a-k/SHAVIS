@@ -9,14 +9,15 @@ import time
 from pathlib import Path
 
 
+from core.paths import api_keys_file, data_dir, project_briefs_dir
+
+
 def get_base_dir():
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).parent
-    return Path(__file__).resolve().parent.parent
+    return data_dir()
 
 
 BASE_DIR         = get_base_dir()
-API_CONFIG_PATH  = BASE_DIR / "config" / "api_keys.json"
+API_CONFIG_PATH  = api_keys_file()
 PROJECTS_DIR     = Path.home() / "Desktop" / "SHAVISProjects"
 MAX_FIX_ATTEMPTS = 5
 # Model choice, timeout and fallback ladder all live in core/gemini.py.
@@ -1121,7 +1122,7 @@ def _syntax_error(rel: str, text: str) -> str:
     return ""
 
 
-_BRIEF_DIR = BASE_DIR / "config" / "project_briefs"
+_BRIEF_DIR = project_briefs_dir()
 
 
 def _project_brief(folder: Path, context: str, stack: dict, player=None) -> str:

@@ -18,11 +18,13 @@ from PyQt6.QtWidgets import (
     QListWidgetItem, QPushButton, QTextEdit, QVBoxLayout, QWidget,
 )
 
+from core.paths import ensure_migrated, plugin_data
 from core.si_theme import (
     animate_window_fade_in, apply_window_branding, build_plugin_stylesheet, derive_palette,
 )
 
-DATA_FILE = Path(__file__).resolve().parent / "clipboard_history.json"
+ensure_migrated()
+DATA_FILE = plugin_data("clipboard_history.json")
 
 
 class ClipboardHUD(QWidget):

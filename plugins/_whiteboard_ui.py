@@ -18,11 +18,13 @@ from PyQt6.QtWidgets import (
     QLabel, QMainWindow, QPushButton, QVBoxLayout, QWidget,
 )
 
+from core.paths import ensure_migrated, plugin_data
 from core.si_theme import (
     animate_window_fade_in, apply_window_branding, build_plugin_stylesheet, derive_palette,
 )
 
-STATE_FILE = Path(__file__).parent / "whiteboard_state.json"
+ensure_migrated()
+STATE_FILE = plugin_data("whiteboard_state.json")
 
 
 class VerticalCanvas(QGraphicsView):

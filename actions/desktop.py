@@ -19,13 +19,14 @@ from core.undo import push_undo
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 
 
+from core.paths import api_keys_file, data_dir
+
+
 def _get_base_dir() -> Path:
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).parent
-    return Path(__file__).resolve().parent.parent
+    return data_dir()
 
 def _get_api_key() -> str:
-    path = _get_base_dir() / "config" / "api_keys.json"
+    path = api_keys_file()
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)["gemini_api_key"]
     

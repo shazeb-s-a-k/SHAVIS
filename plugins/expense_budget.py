@@ -11,8 +11,11 @@ import sys
 import time
 from pathlib import Path
 
-DATA_FILE = Path(__file__).resolve().parent / "budget_data.json"
-CSV_FILE  = Path(__file__).resolve().parent / "budget_export.csv"
+from core.paths import ensure_migrated, plugin_data
+
+ensure_migrated()
+DATA_FILE = plugin_data("budget_data.json")
+CSV_FILE  = plugin_data("budget_export.csv")
 
 PLUGIN = {
     "name": "expense_budget",

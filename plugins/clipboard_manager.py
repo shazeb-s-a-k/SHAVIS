@@ -11,7 +11,10 @@ import time
 import subprocess
 from pathlib import Path
 
-DATA_FILE = Path(__file__).resolve().parent / "clipboard_history.json"
+from core.paths import ensure_migrated, plugin_data
+
+ensure_migrated()
+DATA_FILE = plugin_data("clipboard_history.json")
 
 PLUGIN = {
     "name": "clipboard_manager",

@@ -19,11 +19,13 @@ from PyQt6.QtWidgets import (
     QListWidgetItem, QPushButton, QTextEdit, QVBoxLayout, QWidget,
 )
 
+from core.paths import ensure_migrated, plugin_data
 from core.si_theme import (
     animate_window_fade_in, apply_window_branding, build_plugin_stylesheet, derive_palette,
 )
 
-NOTES_FILE = Path(__file__).resolve().parent / "notes_data.json"
+ensure_migrated()
+NOTES_FILE = plugin_data("notes_data.json")
 
 
 class NotesHUD(QWidget):

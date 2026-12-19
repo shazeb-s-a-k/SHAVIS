@@ -8,7 +8,10 @@ import json
 import time
 from pathlib import Path
 
-DATA_FILE = Path(__file__).resolve().parent / "planner_data.json"
+from core.paths import ensure_migrated, plugin_data
+
+ensure_migrated()
+DATA_FILE = plugin_data("planner_data.json")
 
 PLUGIN = {
     "name": "daily_planner",

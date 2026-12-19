@@ -11,7 +11,10 @@ import time
 import subprocess
 from pathlib import Path
 
-NOTES_FILE = Path(__file__).resolve().parent / "notes_data.json"
+from core.paths import ensure_migrated, plugin_data
+
+ensure_migrated()
+NOTES_FILE = plugin_data("notes_data.json")
 
 PLUGIN = {
     "name": "smart_notes",

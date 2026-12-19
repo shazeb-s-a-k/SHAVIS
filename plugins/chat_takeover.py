@@ -40,7 +40,9 @@ import threading
 import time
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+from core.paths import api_keys_file, resource
+
+BASE_DIR = resource()
 
 PLUGIN = {
     "name": "chat_takeover",
@@ -158,7 +160,7 @@ _LIVE_SYSTEM = (
 def _config() -> dict:
     try:
         return json.loads(
-            (BASE_DIR / "config" / "api_keys.json").read_text(encoding="utf-8")
+            api_keys_file().read_text(encoding="utf-8")
         )
     except Exception:
         return {}
