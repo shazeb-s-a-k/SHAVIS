@@ -17,11 +17,11 @@ if str(ROOT_DIR) not in sys.path:
 
 import fitz  # PyMuPDF
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPen, QPixmap
+from PyQt6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
-    QApplication, QFileDialog, QFrame, QGraphicsDropShadowEffect, QGraphicsRectItem,
-    QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QMainWindow, QPushButton,
-    QSplitter, QTextEdit, QVBoxLayout, QWidget,
+    QApplication, QFileDialog, QFrame, QGraphicsDropShadowEffect, QGraphicsPathItem,
+    QGraphicsRectItem, QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel,
+    QMainWindow, QPushButton, QSplitter, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from core.paths import ensure_migrated, plugin_data
@@ -63,9 +63,90 @@ class PremiumPDFCanvas(QGraphicsView):
         self.start_pos = QPointF()
         self.is_selecting = False
 
+        # Annotation / Pen studio state (per-page vector ink preserved on zoom/page turn)
+        self._tool_mode = "select"   # "select" | "pen" | "highlighter" | "eraser"
+        self._ink_color = pal["PRI"]
+        self._pen_width = 3
+        self._page_strokes: dict[int, list[dict]] = {}
+        self._ink_items: list[QGraphicsPathItem] = []
+        self._active_stroke: dict | None = None
+        self._active_ink_item: QGraphicsPathItem | None = None
+
+    def set_tool_mode(self, mode: str):
+        self._tool_mode = mode if mode in ("select", "pen", "highlighter", "eraser") else "select"
+        if self._tool_mode in ("pen", "highlighter", "eraser"):
+            self.setCursor(Qt.CursorShape.CrossCursor)
+        else:
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+
+    def set_ink_color(self, hex_color: str):
+        self._ink_color = hex_color
+
+    def set_pen_width(self, width: int):
+        self._pen_width = max(1, min(20, int(width)))
+
+    def has_ink_on_page(self) -> bool:
+        return bool(self._page_strokes.get(self.current_page))
+
+    def undo_ink(self) -> bool:
+        strokes = self._page_strokes.get(self.current_page)
+        if not strokes:
+            return False
+        strokes.pop()
+        if self._ink_items:
+            it = self._ink_items.pop()
+            self.scene.removeItem(it)
+        return True
+
+    def clear_ink(self) -> None:
+        self._page_strokes[self.current_page] = []
+        for it in self._ink_items:
+            self.scene.removeItem(it)
+        self._ink_items.clear()
+
+    def _build_ink_item(self, stroke: dict) -> QGraphicsPathItem:
+        pts = stroke["points"]
+        path = QPainterPath()
+        if pts:
+            path.moveTo(pts[0][0], pts[0][1])
+            for i in range(1, len(pts)):
+                mx = (pts[i - 1][0] + pts[i][0]) * 0.5
+                my = (pts[i - 1][1] + pts[i][1]) * 0.5
+                path.quadTo(pts[i - 1][0], pts[i - 1][1], mx, my)
+            path.lineTo(pts[-1][0], pts[-1][1])
+        col = QColor(stroke["color"])
+        if stroke.get("highlighter"):
+            col.setAlpha(95)
+            w = max(12, stroke["width"] * 4)
+        else:
+            col.setAlpha(245)
+            w = stroke["width"]
+        pen = QPen(col, w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+        item = QGraphicsPathItem(path)
+        item.setPen(pen)
+        item.setZValue(5.0)
+        return item
+
+    def _erase_near(self, pt: QPointF):
+        strokes = self._page_strokes.get(self.current_page, [])
+        if not strokes or not self._ink_items:
+            return
+        hit = QRectF(pt.x() - 14, pt.y() - 14, 28, 28)
+        kept_strokes = []
+        kept_items = []
+        for st, it in zip(strokes, self._ink_items):
+            if it.path().intersects(hit):
+                self.scene.removeItem(it)
+            else:
+                kept_strokes.append(st)
+                kept_items.append(it)
+        self._page_strokes[self.current_page] = kept_strokes
+        self._ink_items = kept_items
+
     def load_pdf(self, path: str):
         self.doc = fitz.open(path)
         self.current_page = 0
+        self._page_strokes.clear()
         self._fit_mode = True
         self.render_page()
 
@@ -74,6 +155,7 @@ class PremiumPDFCanvas(QGraphicsView):
             return
         self.scene.clear()
         self.sel_rect_item = None
+        self._ink_items.clear()
 
         page = self.doc.load_page(self.current_page)
         mat = fitz.Matrix(self.zoom_factor, self.zoom_factor)
@@ -87,6 +169,12 @@ class PremiumPDFCanvas(QGraphicsView):
         shadow.setColor(QColor(0, 0, 0, 175))
         shadow.setOffset(0, 6)
         self.pixmap_item.setGraphicsEffect(shadow)
+
+        # Restore persisted ink strokes for this page
+        for st in self._page_strokes.get(self.current_page, []):
+            item = self._build_ink_item(st)
+            self.scene.addItem(item)
+            self._ink_items.append(item)
 
         self.setSceneRect(self.pixmap_item.boundingRect())
         if self._fit_mode:
@@ -104,31 +192,65 @@ class PremiumPDFCanvas(QGraphicsView):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            self.start_pos = self.mapToScene(event.pos())
-            self.is_selecting = True
+            pos = self.mapToScene(event.pos())
+            if self._tool_mode == "eraser":
+                self.is_selecting = True
+                self._erase_near(pos)
+            elif self._tool_mode in ("pen", "highlighter"):
+                self.is_selecting = True
+                st = {
+                    "points": [(pos.x(), pos.y())],
+                    "color": self._ink_color,
+                    "width": self._pen_width,
+                    "highlighter": (self._tool_mode == "highlighter"),
+                }
+                self._active_stroke = st
+                self._active_ink_item = self._build_ink_item(st)
+                self.scene.addItem(self._active_ink_item)
+            else:
+                self.start_pos = pos
+                self.is_selecting = True
 
-            if self.sel_rect_item is None:
-                c = QColor(self._pal["PRI"])
-                fill_c = QColor(c.red(), c.green(), c.blue(), 55)
-                self.sel_rect_item = QGraphicsRectItem()
-                self.sel_rect_item.setBrush(QBrush(fill_c))
-                self.sel_rect_item.setPen(QPen(c, 2, Qt.PenStyle.SolidLine))
-                self.scene.addItem(self.sel_rect_item)
+                if self.sel_rect_item is None:
+                    c = QColor(self._pal["PRI"])
+                    fill_c = QColor(c.red(), c.green(), c.blue(), 55)
+                    self.sel_rect_item = QGraphicsRectItem()
+                    self.sel_rect_item.setBrush(QBrush(fill_c))
+                    self.sel_rect_item.setPen(QPen(c, 2, Qt.PenStyle.SolidLine))
+                    self.sel_rect_item.setZValue(10.0)
+                    self.scene.addItem(self.sel_rect_item)
 
-            self.sel_rect_item.setRect(QRectF(self.start_pos, self.start_pos))
-            self.sel_rect_item.show()
+                self.sel_rect_item.setRect(QRectF(self.start_pos, self.start_pos))
+                self.sel_rect_item.show()
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
-        if self.is_selecting and self.sel_rect_item:
-            current_pos = self.mapToScene(event.pos())
-            self.sel_rect_item.setRect(QRectF(self.start_pos, current_pos).normalized())
+        if self.is_selecting:
+            pos = self.mapToScene(event.pos())
+            if self._tool_mode == "eraser":
+                self._erase_near(pos)
+            elif self._tool_mode in ("pen", "highlighter") and self._active_stroke and self._active_ink_item:
+                self._active_stroke["points"].append((pos.x(), pos.y()))
+                updated = self._build_ink_item(self._active_stroke)
+                self._active_ink_item.setPath(updated.path())
+            elif self.sel_rect_item:
+                self.sel_rect_item.setRect(QRectF(self.start_pos, pos).normalized())
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and self.is_selecting:
             self.is_selecting = False
-            self.extract_text()
+            if self._tool_mode in ("pen", "highlighter") and self._active_stroke and self._active_ink_item:
+                if len(self._active_stroke["points"]) < 2:
+                    pos = self.mapToScene(event.pos())
+                    self._active_stroke["points"].append((pos.x() + 0.5, pos.y() + 0.5))
+                    self._active_ink_item.setPath(self._build_ink_item(self._active_stroke).path())
+                self._page_strokes.setdefault(self.current_page, []).append(self._active_stroke)
+                self._ink_items.append(self._active_ink_item)
+                self._active_stroke = None
+                self._active_ink_item = None
+            elif self._tool_mode == "select":
+                self.extract_text()
         super().mouseReleaseEvent(event)
 
     def extract_text(self):
@@ -273,7 +395,7 @@ class LearningDashboard(QMainWindow):
 
         splitter.addWidget(left_card)
 
-        # Center Panel: PDF Viewport + Zoom / Page Controls
+        # Center Panel: Annotation Toolbar + PDF Viewport + Zoom / Page Controls
         center_card = QFrame()
         center_card.setObjectName("SiCard")
         center_lay = QVBoxLayout(center_card)
@@ -282,7 +404,67 @@ class LearningDashboard(QMainWindow):
 
         self.canvas = PremiumPDFCanvas(p)
         self.canvas.text_extracted.connect(self.on_text_extracted)
+
+        tool_frame = QFrame()
+        tool_frame.setStyleSheet(f"background: {p['DARK']}; border: 1px solid {p['BORDER']}; border-radius: 10px;")
+        tool_lay = QHBoxLayout(tool_frame)
+        tool_lay.setContentsMargins(10, 6, 10, 6)
+        tool_lay.setSpacing(6)
+
+        self._mode_btns: dict[str, QPushButton] = {}
+        for mode_id, lbl_txt, tip in (
+            ("select", "⌖ Select", "Drag a box to extract text or formula region"),
+            ("pen", "✏ Pen", "Draw or circle problems directly on the page"),
+            ("highlighter", "🖍 Highlight", "Translucent marker over equations & notes"),
+            ("eraser", "⌫ Eraser", "Click or drag over ink strokes to erase"),
+        ):
+            tb = QPushButton(lbl_txt)
+            tb.setCheckable(True)
+            tb.setFixedHeight(28)
+            tb.setToolTip(tip)
+            tb.setCursor(Qt.CursorShape.PointingHandCursor)
+            tb.clicked.connect(lambda _=False, m=mode_id: self._select_canvas_tool(m))
+            self._mode_btns[mode_id] = tb
+            tool_lay.addWidget(tb)
+
+        tool_lay.addSpacing(6)
+        self._color_btns: dict[str, QPushButton] = {}
+        for cname, chex in (("Cyan", p["PRI"]), ("Gold", p["ACC2"]), ("Rose", p["RED"]), ("Mint", p["GREEN"])):
+            cb = QPushButton("")
+            cb.setFixedSize(22, 22)
+            cb.setToolTip(f"{cname} Ink")
+            cb.setCursor(Qt.CursorShape.PointingHandCursor)
+            cb.clicked.connect(lambda _=False, c=chex: self._select_ink_color(c))
+            self._color_btns[chex] = cb
+            tool_lay.addWidget(cb)
+
+        tool_lay.addSpacing(6)
+        self._width_btns: dict[int, QPushButton] = {}
+        for px_val, wlbl in ((2, "Fine"), (4, "Med"), (7, "Bold")):
+            wb = QPushButton(wlbl)
+            wb.setFixedHeight(26)
+            wb.setCursor(Qt.CursorShape.PointingHandCursor)
+            wb.clicked.connect(lambda _=False, w=px_val: self._select_pen_width(w))
+            self._width_btns[px_val] = wb
+            tool_lay.addWidget(wb)
+
+        tool_lay.addStretch()
+        btn_undo_ink = QPushButton("↶ Undo")
+        btn_undo_ink.setFixedHeight(28)
+        btn_undo_ink.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_undo_ink.clicked.connect(self._undo_canvas_ink)
+        btn_clr_ink = QPushButton("🗑 Clear Ink")
+        btn_clr_ink.setFixedHeight(28)
+        btn_clr_ink.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_clr_ink.clicked.connect(self._clear_canvas_ink)
+        tool_lay.addWidget(btn_undo_ink)
+        tool_lay.addWidget(btn_clr_ink)
+
+        center_lay.addWidget(tool_frame)
         center_lay.addWidget(self.canvas, 1)
+        self._select_canvas_tool("select")
+        self._select_ink_color(p["PRI"])
+        self._select_pen_width(3)
 
         nav_frame = QFrame()
         nav_frame.setStyleSheet(f"background: {p['DARK']}; border: 1px solid {p['BORDER']}; border-radius: 10px;")
@@ -347,6 +529,44 @@ class LearningDashboard(QMainWindow):
 
         splitter.addWidget(right_card)
         splitter.setSizes([340, 840, 340])
+
+    def _select_canvas_tool(self, mode: str):
+        p = self._pal
+        self.canvas.set_tool_mode(mode)
+        for mid, btn in self._mode_btns.items():
+            active = (mid == mode)
+            btn.setChecked(active)
+            btn.setStyleSheet(
+                f"QPushButton {{ background: {p['PRI_GHO']}; color: {p['PRI']}; border: 1px solid {p['PRI']}; border-radius: 6px; padding: 0 10px; font-weight: bold; }}"
+                if active else
+                f"QPushButton {{ background: transparent; color: {p['TEXT_MED']}; border: 1px solid {p['BORDER']}; border-radius: 6px; padding: 0 10px; }}"
+                f"QPushButton:hover {{ color: {p['TEXT']}; border-color: {p['BORDER_B']}; }}"
+            )
+
+    def _select_ink_color(self, hex_col: str):
+        self.canvas.set_ink_color(hex_col)
+        for c, btn in self._color_btns.items():
+            ring = "2px solid #ffffff" if c == hex_col else "1px solid rgba(255,255,255,60)"
+            btn.setStyleSheet(f"QPushButton {{ background: {c}; border: {ring}; border-radius: 11px; }}")
+
+    def _select_pen_width(self, px_val: int):
+        p = self._pal
+        self.canvas.set_pen_width(px_val)
+        for w, btn in self._width_btns.items():
+            active = (w == px_val)
+            btn.setStyleSheet(
+                f"QPushButton {{ background: {p['PRI_GHO']}; color: {p['WHITE']}; border: 1px solid {p['PRI']}; border-radius: 5px; padding: 0 8px; }}"
+                if active else
+                f"QPushButton {{ background: transparent; color: {p['TEXT_DIM']}; border: 1px solid {p['BORDER']}; border-radius: 5px; padding: 0 8px; }}"
+            )
+
+    def _undo_canvas_ink(self):
+        if self.canvas.undo_ink():
+            self.analytics.append("[SYS] Last ink stroke undone.")
+
+    def _clear_canvas_ink(self):
+        self.canvas.clear_ink()
+        self.analytics.append("[SYS] Cleared ink annotations on this page.")
 
     def trigger_hardware_scan(self):
         self.analytics.append("[SYS] Initializing hardware scanner... Please check your screen for the Windows Scan Dialog.")
@@ -493,26 +713,35 @@ class LearningDashboard(QMainWindow):
             self.analytics.append(f"[ERR] Sync failed: {e}")
 
     def send_image_to_shavis(self):
-        if not self.canvas.sel_rect_item:
-            self.analytics.append("[ERR] Drag a box over a diagram or formula first.")
-            return
-        rect = self.canvas.sel_rect_item.rect()
-        if rect.width() < 10 or rect.height() < 10:
-            self.analytics.append("[ERR] Selection too small.")
+        has_box = bool(
+            self.canvas.sel_rect_item
+            and self.canvas.sel_rect_item.isVisible()
+            and self.canvas.sel_rect_item.rect().width() >= 10
+            and self.canvas.sel_rect_item.rect().height() >= 10
+        )
+        if has_box:
+            rect = self.canvas.sel_rect_item.rect()
+        elif self.canvas.pixmap_item is not None and (self.canvas.has_ink_on_page() or self.canvas.doc is not None):
+            rect = self.canvas.pixmap_item.boundingRect()
+        else:
+            self.analytics.append("[ERR] Load a PDF/scan, or drag a box over a diagram/formula first.")
             return
         try:
             img = QImage(int(rect.width()), int(rect.height()), QImage.Format.Format_ARGB32)
             img.fill(Qt.GlobalColor.transparent)
             painter = QPainter(img)
-            self.canvas.sel_rect_item.hide()
+            was_vis = bool(self.canvas.sel_rect_item and self.canvas.sel_rect_item.isVisible())
+            if self.canvas.sel_rect_item:
+                self.canvas.sel_rect_item.hide()
             self.canvas.scene.render(painter, target=QRectF(img.rect()), source=rect)
-            self.canvas.sel_rect_item.show()
+            if was_vis and self.canvas.sel_rect_item:
+                self.canvas.sel_rect_item.show()
             painter.end()
 
             save_path = os.path.join(tempfile.gettempdir(), "shavis_visual_extract.jpg")
             img.save(save_path, "JPEG", quality=100)
             QApplication.clipboard().setText(f"[ATTACH_FILE] {save_path}")
-            self.analytics.append("[SYNC] Formula/region image attached to SHAVIS SI File Drop!")
+            self.analytics.append("[SYNC] Annotated formula/page image attached to SHAVIS SI File Drop!")
         except Exception as e:
             self.analytics.append(f"[ERR] Image sync failed: {e}")
 

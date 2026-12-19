@@ -2686,7 +2686,11 @@ class PluginManagerOverlay(QWidget):
             empty.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
             body.addWidget(empty)
         else:
-            for p in plugins:
+            sorted_plugins = sorted(
+                plugins,
+                key=lambda x: (not bool(x.get("valid")), not bool(x.get("enabled")), str(x.get("name", "")).lower()),
+            )
+            for p in sorted_plugins:
                 body.addLayout(self._build_row(p))
         body.addStretch()
         scroll.setWidget(container)
@@ -2709,7 +2713,8 @@ class PluginManagerOverlay(QWidget):
     def _build_row(self, p: dict) -> QHBoxLayout:
         row = QHBoxLayout(); row.setSpacing(6)
 
-        label_text = p["name"] if p["valid"] else f"{p['name']}  (⚠ {p['file']})"
+        pretty = " ".join(part.capitalize() for part in str(p["name"]).replace("_", " ").split())
+        label_text = pretty if p["valid"] else f"{pretty}  (⚠ {p['file']})"
         lbl = QLabel(label_text)
         lbl.setFont(QFont("Courier New", 8))
         lbl.setStyleSheet(f"color: {C.TEXT if p['valid'] else C.TEXT_DIM}; background: transparent;")
@@ -6357,11 +6362,11 @@ class MainWindow(QMainWindow):
         lay.addLayout(mic_row)
         return w
     def _build_quick_drawer(self) -> QWidget:
-        """Floating overlay panel shown when the ⚙ header button is toggled."""
+        """Floating Controls panel grouped and sorted by daily usefulness."""
         _BTN_STYLE_PRI = f"""
             QPushButton {{
                 background: #00091a; color: {C.PRI};
-                border: 1px solid {C.PRI_DIM}; border-radius: 3px;
+                border: 1px solid {C.PRI_DIM}; border-radius: 4px;
                 text-align: left; padding: 0 8px;
             }}
             QPushButton:hover {{ background: {C.PRI_GHO}; border-color: {C.PRI}; }}
@@ -6369,7 +6374,7 @@ class MainWindow(QMainWindow):
         _BTN_STYLE_DIM = f"""
             QPushButton {{
                 background: transparent; color: {C.TEXT_MED};
-                border: 1px solid {C.BORDER}; border-radius: 3px;
+                border: 1px solid {C.BORDER}; border-radius: 4px;
                 text-align: left; padding: 0 8px;
             }}
             QPushButton:hover {{ color: {C.PRI}; border-color: {C.BORDER_B}; }}
@@ -6381,83 +6386,79 @@ class MainWindow(QMainWindow):
                 background: {C.DARK};
                 border: 1px solid {C.BORDER_B};
                 border-top: none;
-                border-radius: 0 0 6px 6px;
+                border-radius: 0 0 8px 8px;
             }}
         """)
         w.hide()
-        lay = QVBoxLayout(w)
-        lay.setContentsMargins(10, 8, 10, 10)
-        lay.setSpacing(5)
-        hdr = QLabel("◈ CONTROLS")
+        outer_lay = QVBoxLayout(w)
+        outer_lay.setContentsMargins(10, 8, 10, 10)
+        outer_lay.setSpacing(6)
+
+        hdr = QLabel("◈ CONTROLS  (MOST USED FIRST)")
         hdr.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
         hdr.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent; "
                           f"border-bottom: 1px solid {C.BORDER}; padding-bottom: 4px;")
-        lay.addWidget(hdr)
-        remote_btn = QPushButton("◉  REMOTE CONTROL")
-        remote_btn.setFixedHeight(30)
-        remote_btn.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
-        remote_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        remote_btn.setStyleSheet(_BTN_STYLE_PRI)
-        remote_btn.clicked.connect(self._open_remote)
-        lay.addWidget(remote_btn)
-        fs_btn = QPushButton("⛶  FULLSCREEN  [F11]")
-        fs_btn.setFixedHeight(26)
-        fs_btn.setFont(QFont("Courier New", 7))
-        fs_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        fs_btn.setStyleSheet(_BTN_STYLE_DIM)
-        fs_btn.clicked.connect(self._toggle_fullscreen)
-        lay.addWidget(fs_btn)
-        sc_btn = QPushButton("⊞  CREATE DESKTOP SHORTCUT")
-        sc_btn.setFixedHeight(26)
-        sc_btn.setFont(QFont("Courier New", 7))
-        sc_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        sc_btn.setStyleSheet(_BTN_STYLE_DIM)
-        sc_btn.clicked.connect(self._create_desktop_shortcut)
-        lay.addWidget(sc_btn)
-        self._autostart_btn = QPushButton("◉  AUTO-START: OFF")
-        self._autostart_btn.setFixedHeight(26)
-        self._autostart_btn.setFont(QFont("Courier New", 7))
-        self._autostart_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._autostart_btn.clicked.connect(self._toggle_autostart)
-        lay.addWidget(self._autostart_btn)
-        cust_btn = QPushButton("⚙  CUSTOMISE ASSISTANT")
-        cust_btn.setFixedHeight(26)
-        cust_btn.setFont(QFont("Courier New", 7))
-        cust_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        cust_btn.setStyleSheet(_BTN_STYLE_DIM)
-        cust_btn.clicked.connect(self._open_customize)
-        lay.addWidget(cust_btn)
-        self._brief_btn = QPushButton()
-        self._brief_btn.setFixedHeight(26)
-        self._brief_btn.setFont(QFont("Courier New", 7))
-        self._brief_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._brief_btn.clicked.connect(self._toggle_brief)
-        lay.addWidget(self._brief_btn)
-        # ── Wake word ──────────────────────────────────────────────────────────
+        outer_lay.addWidget(hdr)
+
+        sc = QScrollArea(w)
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.Shape.NoFrame)
+        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        sc.setStyleSheet(f"""
+            QScrollArea {{ background: transparent; border: none; }}
+            QScrollArea > QWidget > QWidget {{ background: transparent; }}
+            QScrollBar:vertical {{ background: transparent; width: 5px; margin: 0; }}
+            QScrollBar::handle:vertical {{ background: {C.BORDER_B}; border-radius: 2px; min-height: 20px; }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+        """)
+        body_w = QWidget()
+        lay = QVBoxLayout(body_w)
+        lay.setContentsMargins(0, 0, 4, 0)
+        lay.setSpacing(4)
+
+        def _sec(title: str, first: bool = False):
+            lbl = QLabel(title)
+            lbl.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+            top_m = 2 if first else 7
+            lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; margin-top: {top_m}px;")
+            lay.addWidget(lbl)
+
+        # ── 1. Voice, Mic & Wake (most-used daily controls) ────────────────────
+        _sec("VOICE & AUDIO", first=True)
+        audio_btn = QPushButton("🎙  AUDIO && MIC CALIBRATION")
+        audio_btn.setFixedHeight(28)
+        audio_btn.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        audio_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        audio_btn.setStyleSheet(_BTN_STYLE_PRI)
+        audio_btn.clicked.connect(self._open_audio_devices)
+        lay.addWidget(audio_btn)
+
         self._wake_btn = QPushButton()
         self._wake_btn.setFixedHeight(26)
         self._wake_btn.setFont(QFont("Courier New", 7))
         self._wake_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._wake_btn.clicked.connect(self._toggle_wake_word)
         lay.addWidget(self._wake_btn)
+
         self._wake_sleep_btn = QPushButton()
         self._wake_sleep_btn.setFixedHeight(26)
         self._wake_sleep_btn.setFont(QFont("Courier New", 7))
         self._wake_sleep_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._wake_sleep_btn.clicked.connect(self._tap_wake_manual)
         lay.addWidget(self._wake_sleep_btn)
-        self._wake_cfg_btn = QPushButton("⚙  WAKE SETTINGS & TEST")
+
+        self._wake_cfg_btn = QPushButton("⚙  WAKE SETTINGS && TEST")
         self._wake_cfg_btn.setFixedHeight(26)
         self._wake_cfg_btn.setFont(QFont("Courier New", 7))
         self._wake_cfg_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._wake_cfg_btn.setStyleSheet(_BTN_STYLE_DIM)
         self._wake_cfg_btn.clicked.connect(self._open_wake_config)
         lay.addWidget(self._wake_cfg_btn)
-        # Neutral placeholder now; the real state (which may load the model to
-        # check readiness) is resolved lazily the first time the drawer opens.
+
         self._wake_btn.setText("🎙  WAKE WORD")
         self._wake_btn.setStyleSheet(_BTN_STYLE_DIM)
         self._wake_sleep_btn.hide()
+
         self._ptt_btn = QPushButton()
         self._ptt_btn.setFixedHeight(26)
         self._ptt_btn.setFont(QFont("Courier New", 7))
@@ -6465,6 +6466,25 @@ class MainWindow(QMainWindow):
         self._ptt_btn.clicked.connect(self._toggle_ptt)
         lay.addWidget(self._ptt_btn)
         self._refresh_talk_btns()
+
+        # ── 2. Intelligence, Memory & Appearance ───────────────────────────────
+        _sec("INTELLIGENCE & APPEARANCE")
+        mem_btn = QPushButton("🧠  MEMORY VAULT")
+        mem_btn.setFixedHeight(26)
+        mem_btn.setFont(QFont("Courier New", 7))
+        mem_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        mem_btn.setStyleSheet(_BTN_STYLE_DIM)
+        mem_btn.clicked.connect(self._open_memory_panel)
+        lay.addWidget(mem_btn)
+
+        look_btn = QPushButton("◈  APPEARANCE && HUD")
+        look_btn.setFixedHeight(26)
+        look_btn.setFont(QFont("Courier New", 7))
+        look_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        look_btn.setStyleSheet(_BTN_STYLE_PRI)
+        look_btn.clicked.connect(lambda: (self._toggle_drawer(False), self._open_appearance()))
+        lay.addWidget(look_btn)
+
         self._hud_btn = QPushButton()
         self._hud_btn.setFixedHeight(26)
         self._hud_btn.setFont(QFont("Courier New", 7))
@@ -6472,27 +6492,48 @@ class MainWindow(QMainWindow):
         self._hud_btn.clicked.connect(self._toggle_hud_style)
         lay.addWidget(self._hud_btn)
         self._refresh_hud_btn()
-        audio_btn = QPushButton("🎙  AUDIO & MIC CALIBRATION")
-        audio_btn.setFixedHeight(26)
-        audio_btn.setFont(QFont("Courier New", 7))
-        audio_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        audio_btn.setStyleSheet(_BTN_STYLE_DIM)
-        audio_btn.clicked.connect(self._open_audio_devices)
-        lay.addWidget(audio_btn)
-        mem_btn = QPushButton("🧠  MEMORY")
-        mem_btn.setFixedHeight(26)
-        mem_btn.setFont(QFont("Courier New", 7))
-        mem_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        mem_btn.setStyleSheet(_BTN_STYLE_DIM)
-        mem_btn.clicked.connect(self._open_memory_panel)
-        lay.addWidget(mem_btn)
-        plugin_btn = QPushButton("🧩  PLUGINS")
+
+        cust_btn = QPushButton("⚙  CUSTOMISE ASSISTANT")
+        cust_btn.setFixedHeight(26)
+        cust_btn.setFont(QFont("Courier New", 7))
+        cust_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        cust_btn.setStyleSheet(_BTN_STYLE_DIM)
+        cust_btn.clicked.connect(self._open_customize)
+        lay.addWidget(cust_btn)
+
+        prov_btn = QPushButton("🤖  ENGINE && PROVIDERS")
+        prov_btn.setFixedHeight(26)
+        prov_btn.setFont(QFont("Courier New", 7))
+        prov_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        prov_btn.setStyleSheet(_BTN_STYLE_DIM)
+        prov_btn.clicked.connect(lambda: (self._toggle_drawer(False), self._open_providers()))
+        lay.addWidget(prov_btn)
+
+        self._brief_btn = QPushButton()
+        self._brief_btn.setFixedHeight(26)
+        self._brief_btn.setFont(QFont("Courier New", 7))
+        self._brief_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._brief_btn.clicked.connect(self._toggle_brief)
+        lay.addWidget(self._brief_btn)
+
+        # ── 3. Remote, Plugins & Display ───────────────────────────────────────
+        _sec("REMOTE & PLUGINS")
+        remote_btn = QPushButton("◉  REMOTE CONTROL")
+        remote_btn.setFixedHeight(28)
+        remote_btn.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        remote_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        remote_btn.setStyleSheet(_BTN_STYLE_PRI)
+        remote_btn.clicked.connect(self._open_remote)
+        lay.addWidget(remote_btn)
+
+        plugin_btn = QPushButton("🧩  PLUGIN MANAGER")
         plugin_btn.setFixedHeight(26)
         plugin_btn.setFont(QFont("Courier New", 7))
         plugin_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         plugin_btn.setStyleSheet(_BTN_STYLE_DIM)
         plugin_btn.clicked.connect(self._open_plugin_manager)
         lay.addWidget(plugin_btn)
+
         settings_btn = QPushButton("⚙  PLUGIN SETTINGS")
         settings_btn.setFixedHeight(26)
         settings_btn.setFont(QFont("Courier New", 7))
@@ -6500,34 +6541,17 @@ class MainWindow(QMainWindow):
         settings_btn.setStyleSheet(_BTN_STYLE_DIM)
         settings_btn.clicked.connect(self._open_plugin_settings)
         lay.addWidget(settings_btn)
-        ota_btn = QPushButton("🔄  CHECK UPDATES (OTA)")
-        ota_btn.setFixedHeight(26)
-        ota_btn.setFont(QFont("Courier New", 7))
-        ota_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        ota_btn.setStyleSheet(_BTN_STYLE_PRI)
-        ota_btn.clicked.connect(lambda: (self._toggle_drawer(False), self._check_ota_updates(manual=True)))
-        lay.addWidget(ota_btn)
-        self._ota_auto_btn = QPushButton()
-        self._ota_auto_btn.setFixedHeight(26)
-        self._ota_auto_btn.setFont(QFont("Courier New", 7))
-        self._ota_auto_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._ota_auto_btn.clicked.connect(self._toggle_ota_auto)
-        lay.addWidget(self._ota_auto_btn)
-        self._refresh_ota_auto_btn()
-        look_btn = QPushButton("◈  APPEARANCE & HUD")
-        look_btn.setFixedHeight(26)
-        look_btn.setFont(QFont("Courier New", 7))
-        look_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        look_btn.setStyleSheet(_BTN_STYLE_PRI)
-        look_btn.clicked.connect(lambda: (self._toggle_drawer(False), self._open_appearance()))
-        lay.addWidget(look_btn)
-        prov_btn = QPushButton("🤖  ENGINE & PROVIDERS")
-        prov_btn.setFixedHeight(26)
-        prov_btn.setFont(QFont("Courier New", 7))
-        prov_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        prov_btn.setStyleSheet(_BTN_STYLE_DIM)
-        prov_btn.clicked.connect(lambda: (self._toggle_drawer(False), self._open_providers()))
-        lay.addWidget(prov_btn)
+
+        fs_btn = QPushButton("⛶  FULLSCREEN  [F11]")
+        fs_btn.setFixedHeight(26)
+        fs_btn.setFont(QFont("Courier New", 7))
+        fs_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        fs_btn.setStyleSheet(_BTN_STYLE_DIM)
+        fs_btn.clicked.connect(self._toggle_fullscreen)
+        lay.addWidget(fs_btn)
+
+        # ── 4. Security, Updates & System ──────────────────────────────────────
+        _sec("SECURITY & SYSTEM")
         lock_btn = QPushButton("🔒  LOCK SHAVIS  [Ctrl+L]")
         lock_btn.setFixedHeight(26)
         lock_btn.setFont(QFont("Courier New", 7))
@@ -6535,6 +6559,7 @@ class MainWindow(QMainWindow):
         lock_btn.setStyleSheet(_BTN_STYLE_DIM)
         lock_btn.clicked.connect(lambda: (self._toggle_drawer(False), self._lock_now()))
         lay.addWidget(lock_btn)
+
         pin_btn = QPushButton("🔑  SET UNLOCK PIN")
         pin_btn.setFixedHeight(26)
         pin_btn.setFont(QFont("Courier New", 7))
@@ -6542,13 +6567,52 @@ class MainWindow(QMainWindow):
         pin_btn.setStyleSheet(_BTN_STYLE_DIM)
         pin_btn.clicked.connect(lambda: (self._toggle_drawer(False), self._open_pin_dialog()))
         lay.addWidget(pin_btn)
-        about_btn = QPushButton("ℹ  ABOUT & CREATOR")
+
+        ota_btn = QPushButton("🔄  CHECK UPDATES (OTA)")
+        ota_btn.setFixedHeight(26)
+        ota_btn.setFont(QFont("Courier New", 7))
+        ota_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        ota_btn.setStyleSheet(_BTN_STYLE_PRI)
+        ota_btn.clicked.connect(lambda: (self._toggle_drawer(False), self._check_ota_updates(manual=True)))
+        lay.addWidget(ota_btn)
+
+        self._ota_auto_btn = QPushButton()
+        self._ota_auto_btn.setFixedHeight(26)
+        self._ota_auto_btn.setFont(QFont("Courier New", 7))
+        self._ota_auto_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._ota_auto_btn.clicked.connect(self._toggle_ota_auto)
+        lay.addWidget(self._ota_auto_btn)
+        self._refresh_ota_auto_btn()
+
+        self._autostart_btn = QPushButton("◉  AUTO-START: OFF")
+        self._autostart_btn.setFixedHeight(26)
+        self._autostart_btn.setFont(QFont("Courier New", 7))
+        self._autostart_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._autostart_btn.clicked.connect(self._toggle_autostart)
+        lay.addWidget(self._autostart_btn)
+        self._update_autostart_btn(False)
+
+        sc_btn = QPushButton("⊞  DESKTOP SHORTCUT")
+        sc_btn.setFixedHeight(26)
+        sc_btn.setFont(QFont("Courier New", 7))
+        sc_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        sc_btn.setStyleSheet(_BTN_STYLE_DIM)
+        sc_btn.clicked.connect(self._create_desktop_shortcut)
+        lay.addWidget(sc_btn)
+
+        about_btn = QPushButton("ℹ  ABOUT && CREATOR")
         about_btn.setFixedHeight(26)
         about_btn.setFont(QFont("Courier New", 7))
         about_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         about_btn.setStyleSheet(_BTN_STYLE_DIM)
         about_btn.clicked.connect(lambda: (self._toggle_drawer(False), self._open_about()))
         lay.addWidget(about_btn)
+
+        lay.addStretch(1)
+        sc.setWidget(body_w)
+        outer_lay.addWidget(sc, 1)
+        self._drawer_scroll = sc
+        self._drawer_body = body_w
         w.adjustSize()
         return w
     def _toggle_drawer(self, checked: bool):
@@ -6564,10 +6628,13 @@ class MainWindow(QMainWindow):
     def _position_quick_drawer(self):
         if not hasattr(self, '_quick_drawer'):
             return
-        _W = 232
+        _W = 246
         self._quick_drawer.setFixedWidth(_W)
-        self._quick_drawer.adjustSize()
-        self._quick_drawer.setGeometry(14, 52, _W, self._quick_drawer.sizeHint().height())
+        cw = self.centralWidget()
+        max_h = max(320, (cw.height() if cw else 760) - 74)
+        body_h = self._drawer_body.sizeHint().height() if hasattr(self, "_drawer_body") else 560
+        target_h = min(max_h, body_h + 44)
+        self._quick_drawer.setGeometry(14, 52, _W, target_h)
     def _build_input_row(self) -> QHBoxLayout:
         row = QHBoxLayout(); row.setSpacing(6)
         _ui_font = "Segoe UI" if _OS == "Windows" else "Courier New"
@@ -7589,6 +7656,7 @@ class MainWindow(QMainWindow):
                 QPushButton {{
                     background: #001a08; color: {C.GREEN};
                     border: 1px solid {C.GREEN_D}; border-radius: 3px;
+                    text-align: left; padding: 0 8px;
                 }}
                 QPushButton:hover {{ background: #002010; }}
             """)
@@ -7598,6 +7666,7 @@ class MainWindow(QMainWindow):
                 QPushButton {{
                     background: transparent; color: {C.TEXT_DIM};
                     border: 1px solid {C.BORDER}; border-radius: 3px;
+                    text-align: left; padding: 0 8px;
                 }}
                 QPushButton:hover {{ color: {C.TEXT}; border: 1px solid {C.BORDER_B}; }}
             """)
