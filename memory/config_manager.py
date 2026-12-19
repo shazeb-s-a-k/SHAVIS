@@ -460,3 +460,20 @@ def get_sleep_timeout() -> float:
 
 def save_sleep_timeout(timeout: float) -> None:
     _patch_config(sleep_timeout=float(timeout))
+
+
+# ── OTA Auto-Updater preferences ─────────────────────────────────────────────
+def get_ota_enabled() -> bool:
+    return bool(load_api_keys().get("ota_enabled", True))
+
+
+def save_ota_enabled(enabled: bool) -> None:
+    _patch_config(ota_enabled=bool(enabled))
+
+
+def get_ota_skipped_version() -> str:
+    return str(load_api_keys().get("ota_skipped_version") or "").strip()
+
+
+def save_ota_skipped_version(version: str) -> None:
+    _patch_config(ota_skipped_version=str(version or "").strip())

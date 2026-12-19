@@ -294,6 +294,162 @@ FAMOUS_VIRAL_SKILLS: list[dict] = [
         "description": "4× faster Whisper transcription for meetings, voice memos, lectures, and timestamped SRT captions.",
         "body": "# Faster-Whisper Playbook\n1. Run CTranslate2 Whisper on audio/video files for fast multilingual transcription.\n2. Output clean timestamped SRT captions or structured meeting action-item summaries.\n3. Combine with `yt-dlp` or `ffmpeg` for end-to-end lecture/podcast notes.",
     },
+    {
+        "slug": "nextjs-app-router-pro",
+        "name": "Next.js App Router & Server Actions",
+        "category": "Coding & Dev",
+        "source": "GitHub ★ 131K+",
+        "repo": "vercel/next.js",
+        "stars": 131000,
+        "tags": "nextjs,react,vercel,ssr,server actions,app router,typescript",
+        "url": "https://github.com/vercel/next.js",
+        "description": "Architect production Next.js App Router apps with Server Components, streaming SSR, and Server Actions.",
+        "body": "# Next.js App Router Playbook\n1. Keep Server Components default; add `'use client'` only for interactive leaves.\n2. Validate Server Actions and Route Handlers with Zod and proper cache revalidation (`revalidatePath`).\n3. Optimize Core Web Vitals with `next/image` and dynamic imports.",
+    },
+    {
+        "slug": "dify-llm-agent-studio",
+        "name": "Dify Visual LLM Workflow & RAG Builder",
+        "category": "AI & Agents",
+        "source": "GitHub ★ 96K+",
+        "repo": "langgenius/dify",
+        "stars": 96000,
+        "tags": "dify,rag,agent,workflow,llm,knowledge base,pipeline",
+        "url": "https://github.com/langgenius/dify",
+        "description": "Build visual multi-step RAG pipelines, document chunkers, eval suites, and LLM agent graphs.",
+        "body": "# Dify Workflow & RAG Playbook\n1. Split documents cleanly by semantic boundaries (~400-800 tokens with 15% overlap).\n2. Combine dense vector retrieval + BM25 keyword reranking before final answer synthesis.\n3. Add citation checks and fallback handling when retrieval scores are low.",
+    },
+    {
+        "slug": "open-webui-selfhost",
+        "name": "Open WebUI Self-Hosted AI Workspace",
+        "category": "AI & Agents",
+        "source": "GitHub ★ 90K+",
+        "repo": "open-webui/open-webui",
+        "stars": 90000,
+        "tags": "open-webui,ollama,selfhost,chat,rag,local ai,docker",
+        "url": "https://github.com/open-webui/open-webui",
+        "description": "Configure Open WebUI with Ollama/vLLM, custom system pipelines, functions, and local RAG.",
+        "body": "# Open WebUI Playbook\n1. Connect Open WebUI to local Ollama (`11434`) or OpenAI-compatible vLLM servers.\n2. Package reusable Python Filter/Action functions cleanly for tool calls.\n3. Verify Docker volume mounts so chat history and vector indexes persist across upgrades.",
+    },
+    {
+        "slug": "fastapi-production-api",
+        "name": "FastAPI High-Throughput Backend Architect",
+        "category": "Coding & Dev",
+        "source": "GitHub ★ 84K+",
+        "repo": "fastapi/fastapi",
+        "stars": 84000,
+        "tags": "fastapi,python,api,pydantic,async,uvicorn,backend,rest",
+        "url": "https://github.com/fastapi/fastapi",
+        "description": "Design type-safe async FastAPI services with Pydantic v2 schemas, auth dependencies, and OpenAPI docs.",
+        "body": "# FastAPI Production Playbook\n1. Define strict Pydantic v2 request/response models and dependency-injected auth.\n2. Avoid blocking sync I/O inside `async def` routes; offload CPU/blocking calls cleanly.\n3. Add healthcheck endpoints, structured error handlers, and uvicorn workers config.",
+    },
+    {
+        "slug": "uv-python-toolchain",
+        "name": "uv Ultra-Fast Python Packaging & Venv",
+        "category": "Automation & CLI",
+        "source": "GitHub ★ 52K+",
+        "repo": "astral-sh/uv",
+        "stars": 52000,
+        "tags": "uv,python,pip,venv,pyproject,packaging,astral,ruff",
+        "url": "https://github.com/astral-sh/uv",
+        "description": "10–100× faster Python venv provisioning, lockfiles, Python version management, and PEP 723 scripts.",
+        "body": "# uv Toolchain Playbook\n1. Initialize projects cleanly (`uv init`), pin dependencies (`uv add`), and run isolated scripts (`uv run`).\n2. Sync reproducible lockfiles (`uv sync`) across Windows/macOS/Linux.\n3. Pair with `ruff check` and `ruff format` for zero-lag linting.",
+    },
+    {
+        "slug": "mcp-server-builder",
+        "name": "Model Context Protocol (MCP) Server Builder",
+        "category": "AI & Agents",
+        "source": "GitHub ★ 46K+",
+        "repo": "modelcontextprotocol/servers",
+        "stars": 46000,
+        "tags": "mcp,model context protocol,tools,resources,server,stdio,sse",
+        "url": "https://github.com/modelcontextprotocol/servers",
+        "description": "Build and test standard MCP servers exposing typed tools, resources, and prompts to AI clients.",
+        "body": "# MCP Server Builder Playbook\n1. Design focused, idempotent tool schemas with clear parameter descriptions and validation.\n2. Support stdio/HTTP transports cleanly without writing debug logs to stdout.\n3. Test tool invocations and error payloads end-to-end before registering.",
+    },
+    {
+        "slug": "claude-code-mastery",
+        "name": "Claude Code & Agentic Repo Engineering",
+        "category": "Coding & Dev",
+        "source": "Anthropic ★ 45K+",
+        "repo": "anthropics/claude-code",
+        "stars": 45000,
+        "tags": "claude code,agent,refactor,codebase,git,tests,architecture",
+        "url": "https://github.com/anthropics/claude-code",
+        "description": "Large-repo exploration, targeted edits, test-first fixes, and clean multi-file engineering workflows.",
+        "body": "# Agentic Repo Engineering Playbook\n1. Locate call sites first via search instead of loading giant files blindly.\n2. Keep edits minimal, idiomatic, and DRY; verify with real test runs after the final edit.\n3. Summarize only directly verified paths, symbol names, and test outputs.",
+    },
+    {
+        "slug": "polars-data-analyst",
+        "name": "Polars & DuckDB Fast Data Analyst",
+        "category": "Data & Research",
+        "source": "GitHub ★ 33K+",
+        "repo": "pola-rs/polars",
+        "stars": 33000,
+        "tags": "polars,duckdb,csv,parquet,data,analytics,pandas,sql",
+        "url": "https://github.com/pola-rs/polars",
+        "description": "Analyze multi-million-row CSV/Parquet datasets in milliseconds using lazy Polars queries and SQL.",
+        "body": "# Polars Data Analyst Playbook\n1. Prefer `pl.scan_csv` / `pl.scan_parquet` lazy frames for predicate/projection pushdown.\n2. Summarize anomalies, distributions, nulls, and cohort metrics cleanly.\n3. Export crisp Markdown summary tables or clean charts.",
+    },
+    {
+        "slug": "owasp-security-auditor",
+        "name": "OWASP AppSec & Secret Leak Auditor",
+        "category": "Security & Privacy",
+        "source": "GitHub ★ 28K+",
+        "repo": "OWASP/CheatSheetSeries",
+        "stars": 28000,
+        "tags": "owasp,security,audit,secrets,xss,sqli,csrf,auth,privacy",
+        "url": "https://github.com/OWASP/CheatSheetSeries",
+        "description": "Audit codebases for OWASP Top 10 flaws, injection risks, broken auth, and leaked credentials.",
+        "body": "# OWASP AppSec Auditor Playbook\n1. Scan repos for hardcoded tokens/keys, `.gitignore` gaps, SQL/command injection, and unsafe deserialization.\n2. Verify parameterized queries, proper output escaping, and least-privilege auth checks.\n3. Report findings with exact file paths, severity, and minimal remediation patches.",
+    },
+    {
+        "slug": "git-worktree-bisect-master",
+        "name": "Git Worktrees, Interactive Rebase & Bisect",
+        "category": "Coding & Dev",
+        "source": "GitHub ★ 21K+",
+        "repo": "git/git",
+        "stars": 21000,
+        "tags": "git,worktree,rebase,bisect,cherry-pick,merge,branch",
+        "url": "https://github.com/git/git",
+        "description": "Isolate branches with worktrees, pinpoint regressions via `git bisect`, and keep commit history spotless.",
+        "body": "# Advanced Git Playbook\n1. Use `git worktree add` to work across branches simultaneously without stashing.\n2. Find exact regression commits quickly via `git bisect start`.\n3. Always verify `.gitignore` coverage and `git diff --cached` before pushing.",
+    },
+    {
+        "slug": "shavis-hardware-scanner-ocr",
+        "name": "SHAVIS Hardware Scanner & Document Tutor",
+        "category": "Productivity",
+        "source": "SHAVIS ★ Built-in",
+        "repo": "shazeb-s-a-k/SHAVIS",
+        "stars": 15000,
+        "tags": "scanner,wia,ocr,document,pdf,smart learning,handwriting,math",
+        "url": "https://github.com/shazeb-s-a-k/SHAVIS",
+        "description": "Scan physical pages via WIA hardware scanner and explain equations, contracts, or notes aloud.",
+        "body": "# Hardware Scanner Playbook\n1. Call `screen_process(angle='scanner', text=...)` when user asks to scan a page now, or `angle='last_scan'` to read what was just scanned in Smart Learning.\n2. Transcribe dense printed text, tables, or handwritten math cleanly.\n3. Offer to send step-by-step explanations to Whiteboard (`interactive_whiteboard`) or Notes Deck (`smart_notes`).",
+    },
+    {
+        "slug": "technical-interview-coach",
+        "name": "FAANG Coding & System Design Interview Coach",
+        "category": "Jobs & Career",
+        "source": "SHAVIS ★ Curated",
+        "repo": "shazeb-s-a-k/SHAVIS",
+        "stars": 12000,
+        "tags": "interview,dsa,system design,leetcode,mock interview,career",
+        "url": "https://github.com/shazeb-s-a-k/SHAVIS",
+        "description": "Run adaptive mock coding/system-design interviews with hints, complexity drills, and whiteboard diagrams.",
+        "body": "# Interview Coach Playbook\n1. Pick target role/level and run realistic mock questions one prompt at a time.\n2. Give progressive hints without spoiling the solution; analyze time/space complexity.\n3. Use Interactive Whiteboard for architecture components, queues, and scaling tradeoffs.",
+    },
+    {
+        "slug": "daily-meal-fitness-coach",
+        "name": "Daily Nutrition, Meal Prep & Workout Planner",
+        "category": "Daily Life",
+        "source": "SHAVIS ★ Curated",
+        "repo": "shazeb-s-a-k/SHAVIS",
+        "stars": 11000,
+        "tags": "meal,fitness,workout,gym,calories,protein,diet,daily life,health",
+        "url": "https://github.com/shazeb-s-a-k/SHAVIS",
+        "description": "Build personalized weekly meal plans, grocery lists, macro breakdowns, and progressive workout splits.",
+        "body": "# Daily Meal & Fitness Playbook\n1. Tailor budget-friendly, high-protein meals to local ingredients and dietary preferences.\n2. Generate structured grocery lists and push daily workout blocks to `daily_planner` or `task_board`.\n3. Track consistency and adjust calories/volume gradually.",
+    },
 ]
 
 
@@ -549,6 +705,39 @@ class SkillEngine:
                 }
             finally:
                 conn.close()
+
+    def search_github_live(self, query: str, limit: int = 12) -> list[dict]:
+        """Discover live GitHub repositories for skills, MCP servers, or agent workflows."""
+        import requests
+        q = (query or "").strip() or "agent skill SKILL.md"
+        search_q = f"{q} (SKILL.md OR mcp OR agent-skill OR claude-code) in:name,description,topics"
+        try:
+            r = requests.get(
+                "https://api.github.com/search/repositories",
+                params={"q": search_q, "sort": "stars", "order": "desc", "per_page": min(25, max(1, int(limit)))},
+                headers={"Accept": "application/vnd.github+json", "User-Agent": "SHAVIS-SkillHub/2.1"},
+                timeout=10,
+            )
+            if r.status_code != 200:
+                return []
+            items = r.json().get("items") or []
+            out = []
+            for it in items:
+                full = it.get("full_name") or ""
+                if not full:
+                    continue
+                desc = (it.get("description") or "GitHub skill / tool repository").strip()
+                out.append({
+                    "name": full,
+                    "stars": int(it.get("stargazers_count") or 0),
+                    "description": desc,
+                    "url": it.get("html_url") or f"https://github.com/{full}",
+                    "category": classify_category(full, desc),
+                    "topics": ", ".join((it.get("topics") or [])[:5]),
+                })
+            return out
+        except Exception:
+            return []
 
     def search(
         self,

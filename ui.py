@@ -2466,6 +2466,220 @@ class _HudOverlay(QWidget):
         super().closeEvent(e)
 
 
+class OtaUpdateOverlay(_HudOverlay):
+    """Floating OTA update prompt supporting Yes/No, Skip Version, and Never Ask Again."""
+
+    _prog_sig = pyqtSignal(int, int, str)
+    _done_sig = pyqtSignal(object)
+    _OW = 560
+
+    def __init__(self, info: dict, on_log=None, parent=None):
+        super().__init__(parent)
+        self._info = dict(info or {})
+        self._on_log = on_log
+        self._updating = False
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"""
+            OtaUpdateOverlay {{
+                background: {C.PANEL};
+                border: 1px solid {C.PRI};
+                border-top: 2px solid {C.GREEN};
+                border-radius: 14px;
+            }}
+            QCheckBox {{
+                color: {C.TEXT};
+                background: transparent;
+                spacing: 8px;
+                font-family: 'Segoe UI', system-ui, sans-serif;
+                font-size: 11px;
+            }}
+            QCheckBox::indicator {{
+                width: 15px; height: 15px;
+                border: 1px solid {C.BORDER_B};
+                border-radius: 3px;
+                background: {C.DARK};
+            }}
+            QCheckBox::indicator:checked {{
+                background: {C.PRI};
+                border-color: {C.PRI};
+            }}
+        """)
+        self.setFixedWidth(self._OW)
+
+        cur_v = self._info.get("current_version", "?")
+        lat_v = self._info.get("latest_version", "?")
+        mode = str(self._info.get("mode") or "portable").upper()
+        repo_url = self._info.get("repo_url") or "https://github.com/shazeb-s-a-k/SHAVIS.git"
+        notes = (self._info.get("release_notes") or "").strip() or "New SHAVIS release available."
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 16, 20, 16)
+        lay.setSpacing(10)
+
+        top = QHBoxLayout()
+        hdr = QLabel("🚀  UPDATE AVAILABLE")
+        hdr.setFont(QFont("Segoe UI" if _OS == "Windows" else "Courier New", 11, QFont.Weight.Bold))
+        hdr.setStyleSheet(f"color: {C.WHITE}; background: transparent;")
+        top.addWidget(hdr)
+        top.addStretch()
+        badge = QLabel(f"v{cur_v} → v{lat_v} · {mode}")
+        badge.setFont(QFont("Consolas" if _OS == "Windows" else "Courier New", 8, QFont.Weight.Bold))
+        badge.setStyleSheet(
+            f"color: {C.GREEN}; background: rgba(16, 240, 160, 0.12); "
+            f"border: 1px solid {C.GREEN_D}; border-radius: 10px; padding: 3px 10px;"
+        )
+        top.addWidget(badge)
+        lay.addLayout(top)
+
+        repo_lbl = QLabel(f"Source: {repo_url}")
+        repo_lbl.setFont(QFont("Consolas" if _OS == "Windows" else "Courier New", 8))
+        repo_lbl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
+        lay.addWidget(repo_lbl)
+
+        self._notes_box = QTextEdit()
+        self._notes_box.setReadOnly(True)
+        self._notes_box.setFixedHeight(140)
+        self._notes_box.setPlainText(notes)
+        self._notes_box.setFont(QFont("Segoe UI" if _OS == "Windows" else "Courier New", 9))
+        self._notes_box.setStyleSheet(f"""
+            QTextEdit {{
+                background: {C.DARK}; color: {C.TEXT};
+                border: 1px solid {C.BORDER}; border-radius: 8px; padding: 8px;
+            }}
+        """)
+        lay.addWidget(self._notes_box)
+
+        self._skip_chk = QCheckBox(f"Skip this version (v{lat_v})")
+        self._never_chk = QCheckBox("Never ask for updates automatically")
+        self._never_chk.toggled.connect(lambda on: self._skip_chk.setEnabled(not on))
+        lay.addWidget(self._skip_chk)
+        lay.addWidget(self._never_chk)
+
+        self._prog_lbl = QLabel("")
+        self._prog_lbl.setFont(QFont("Consolas" if _OS == "Windows" else "Courier New", 8))
+        self._prog_lbl.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        self._prog_lbl.hide()
+        lay.addWidget(self._prog_lbl)
+
+        self._prog_bar = QProgressBar()
+        self._prog_bar.setFixedHeight(10)
+        self._prog_bar.setRange(0, 100)
+        self._prog_bar.setTextVisible(False)
+        self._prog_bar.setStyleSheet(f"""
+            QProgressBar {{
+                background: {C.DARK}; border: 1px solid {C.BORDER}; border-radius: 5px;
+            }}
+            QProgressBar::chunk {{
+                background: {C.GREEN}; border-radius: 4px;
+            }}
+        """)
+        self._prog_bar.hide()
+        lay.addWidget(self._prog_bar)
+
+        btns = QHBoxLayout()
+        btns.setSpacing(10)
+        self._no_btn = QPushButton("NO / NOT NOW")
+        self._no_btn.setFixedHeight(34)
+        self._no_btn.setFont(QFont("Segoe UI" if _OS == "Windows" else "Courier New", 9, QFont.Weight.Bold))
+        self._no_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._no_btn.setStyleSheet(f"""
+            QPushButton {{
+                background: {C.PANEL2}; color: {C.TEXT_MED};
+                border: 1px solid {C.BORDER}; border-radius: 8px; padding: 0 14px;
+            }}
+            QPushButton:hover {{ color: {C.WHITE}; border-color: {C.BORDER_B}; }}
+        """)
+        self._no_btn.clicked.connect(self._on_no)
+        btns.addWidget(self._no_btn)
+
+        self._yes_btn = QPushButton("⬇  YES, UPDATE NOW")
+        self._yes_btn.setFixedHeight(34)
+        self._yes_btn.setFont(QFont("Segoe UI" if _OS == "Windows" else "Courier New", 9, QFont.Weight.Bold))
+        self._yes_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._yes_btn.setStyleSheet(f"""
+            QPushButton {{
+                background: rgba(16, 240, 160, 0.14); color: {C.GREEN};
+                border: 1px solid {C.GREEN}; border-radius: 8px; padding: 0 16px;
+            }}
+            QPushButton:hover {{ background: rgba(16, 240, 160, 0.28); color: {C.WHITE}; }}
+        """)
+        self._yes_btn.clicked.connect(self._on_yes)
+        btns.addWidget(self._yes_btn, stretch=1)
+        lay.addLayout(btns)
+
+        self._prog_sig.connect(self._on_progress)
+        self._done_sig.connect(self._on_done)
+        self.adjustSize()
+
+    def _on_no(self):
+        if self._updating:
+            return
+        from memory.config_manager import save_ota_enabled, save_ota_skipped_version
+        lat_v = str(self._info.get("latest_version") or "").strip()
+        if self._never_chk.isChecked():
+            save_ota_enabled(False)
+            if self._on_log:
+                self._on_log("OTA: Automatic update prompts disabled (you can still check via Controls → Check Updates).")
+        elif self._skip_chk.isChecked() and lat_v:
+            save_ota_skipped_version(lat_v)
+            if self._on_log:
+                self._on_log(f"OTA: Skipped SHAVIS v{lat_v}.")
+        self.hide()
+
+    def _on_yes(self):
+        if self._updating:
+            return
+        self._updating = True
+        self._yes_btn.setEnabled(False)
+        self._no_btn.setEnabled(False)
+        self._skip_chk.setEnabled(False)
+        self._never_chk.setEnabled(False)
+        self._prog_lbl.setText("Starting download...")
+        self._prog_lbl.show()
+        self._prog_bar.setValue(0)
+        self._prog_bar.show()
+        self.adjustSize()
+
+        def _worker():
+            try:
+                from core.ota_updater import download_and_apply_update
+                res = download_and_apply_update(
+                    self._info,
+                    progress_cb=lambda done, tot, msg: self._prog_sig.emit(int(done), int(tot), str(msg)),
+                )
+            except Exception as e:
+                res = {"ok": False, "restart_needed": False, "message": f"Update error: {e}"}
+            self._done_sig.emit(res)
+
+        threading.Thread(target=_worker, daemon=True, name="ota-apply").start()
+
+    def _on_progress(self, done: int, total: int, msg: str):
+        if total > 0:
+            pct = max(0, min(100, int((done * 100) / total)))
+            self._prog_bar.setValue(pct)
+            if total > 1024 * 1024:
+                self._prog_lbl.setText(f"{msg}  {done / (1024*1024):.1f} / {total / (1024*1024):.1f} MB ({pct}%)")
+            else:
+                self._prog_lbl.setText(f"{msg}  ({pct}%)")
+        else:
+            self._prog_lbl.setText(msg)
+
+    def _on_done(self, res: dict):
+        ok = bool(res.get("ok"))
+        msg = str(res.get("message") or "")
+        self._prog_lbl.setText(msg)
+        if self._on_log and msg:
+            self._on_log(f"OTA: {msg}")
+        if ok and res.get("restart_needed"):
+            self._prog_bar.setValue(100)
+            QTimer.singleShot(400, lambda: os._exit(0))
+            return
+        self._updating = False
+        self._yes_btn.setEnabled(not ok)
+        self._no_btn.setEnabled(True)
+        self._no_btn.setText("CLOSE" if ok else "DISMISS")
+
+
 class ConfirmBanner(_HudOverlay):
     """The gate in front of an action that cannot be taken back.
 
@@ -3916,6 +4130,7 @@ class MainWindow(QMainWindow):
     _review_sig     = pyqtSignal(str, str, object, object)  # document review payload
     _skills_sig     = pyqtSignal()           # open Skills Hub overlay from any thread
     _skills_changed_sig = pyqtSignal(str)    # live skill install/toggle toast + store refresh
+    _ota_result_sig = pyqtSignal(object, bool)  # (update_info_dict, is_manual)
     def __init__(self, face_path: str):
         super().__init__()
         self._face_path = face_path
@@ -4075,6 +4290,9 @@ class MainWindow(QMainWindow):
         self._review_sig.connect(self._show_review)
         self._skills_sig.connect(self._open_skills_hub)
         self._skills_changed_sig.connect(self._on_skills_changed)
+        self._ota_result_sig.connect(self._on_ota_result)
+        self._ota_overlay = None
+        QTimer.singleShot(4500, lambda: self._check_ota_updates(manual=False))
         self._cam_stop = threading.Event()
         # Camera preview overlay (child of central widget, positioned in resizeEvent)
         self._cam_preview = _CameraPreview(self.centralWidget())
@@ -4542,6 +4760,14 @@ class MainWindow(QMainWindow):
             ow = min(980, max(680, cw.width() - 36))
             oh = min(650, max(440, cw.height() - 32))
             self._skills_hub_overlay.setGeometry(
+                (cw.width() - ow) // 2,
+                (cw.height() - oh) // 2,
+                ow, oh,
+            )
+        if hasattr(self, '_ota_overlay') and self._ota_overlay and self._ota_overlay.isVisible():
+            self._ota_overlay.adjustSize()
+            ow, oh = self._ota_overlay.width(), self._ota_overlay.height()
+            self._ota_overlay.setGeometry(
                 (cw.width() - ow) // 2,
                 (cw.height() - oh) // 2,
                 ow, oh,
@@ -5189,11 +5415,26 @@ class MainWindow(QMainWindow):
         settings_btn.setStyleSheet(_BTN_STYLE_DIM)
         settings_btn.clicked.connect(self._open_plugin_settings)
         lay.addWidget(settings_btn)
+        ota_btn = QPushButton("🔄  CHECK UPDATES (OTA)")
+        ota_btn.setFixedHeight(26)
+        ota_btn.setFont(QFont("Courier New", 7))
+        ota_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        ota_btn.setStyleSheet(_BTN_STYLE_PRI)
+        ota_btn.clicked.connect(lambda: (self._toggle_drawer(False), self._check_ota_updates(manual=True)))
+        lay.addWidget(ota_btn)
+        self._ota_auto_btn = QPushButton()
+        self._ota_auto_btn.setFixedHeight(26)
+        self._ota_auto_btn.setFont(QFont("Courier New", 7))
+        self._ota_auto_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._ota_auto_btn.clicked.connect(self._toggle_ota_auto)
+        lay.addWidget(self._ota_auto_btn)
+        self._refresh_ota_auto_btn()
         w.adjustSize()
         return w
     def _toggle_drawer(self, checked: bool):
         if checked:
             self._refresh_wake_btns()   # resolve wake state on open (lazy)
+            self._refresh_ota_auto_btn()
             self._position_quick_drawer()
             self._quick_drawer.show()
             self._quick_drawer.raise_()
@@ -6391,6 +6632,92 @@ class MainWindow(QMainWindow):
         if self.on_text_command:
             threading.Thread(target=self.on_text_command, args=(cmd,), daemon=True).start()
 
+    def _refresh_ota_auto_btn(self):
+        if not hasattr(self, "_ota_auto_btn"):
+            return
+        from memory.config_manager import get_ota_enabled
+        on = get_ota_enabled()
+        self._ota_auto_btn.setText(f"🔔  AUTO-UPDATE: {'ON' if on else 'OFF'}")
+        self._ota_auto_btn.setStyleSheet(f"""
+            QPushButton {{
+                background: transparent;
+                color: {C.GREEN if on else C.TEXT_DIM};
+                border: 1px solid {C.GREEN_D if on else C.BORDER};
+                border-radius: 3px; text-align: left; padding: 0 8px;
+            }}
+            QPushButton:hover {{ color: {C.PRI}; border-color: {C.BORDER_B}; }}
+        """)
+
+    def _toggle_ota_auto(self):
+        from memory.config_manager import get_ota_enabled, save_ota_enabled, save_ota_skipped_version
+        new_val = not get_ota_enabled()
+        save_ota_enabled(new_val)
+        if new_val:
+            save_ota_skipped_version("")
+        self._refresh_ota_auto_btn()
+        self._log.append_log(
+            "OTA: Automatic startup update checks enabled."
+            if new_val else "OTA: Automatic startup update checks disabled."
+        )
+
+    def _check_ota_updates(self, manual: bool = False):
+        if getattr(self, "_ota_checking", False):
+            return
+        self._ota_checking = True
+        if manual:
+            self._log.append_log("OTA: Checking repository for newer SHAVIS release...")
+
+        def _bg():
+            try:
+                from core.ota_updater import check_for_update
+                res = check_for_update(manual=manual)
+            except Exception as e:
+                res = {"update_available": False, "reason": "error", "error": str(e), "current_version": "unknown"}
+            finally:
+                self._ota_checking = False
+            self._ota_result_sig.emit(res, manual)
+
+        threading.Thread(target=_bg, daemon=True, name="ota-check").start()
+
+    def _on_ota_result(self, info: dict, manual: bool):
+        if not isinstance(info, dict):
+            return
+        if info.get("update_available"):
+            cw = self.centralWidget()
+            if getattr(self, "_ota_overlay", None) is not None:
+                try:
+                    self._ota_overlay.hide()
+                    self._ota_overlay.deleteLater()
+                except Exception:
+                    pass
+            ov = OtaUpdateOverlay(info, on_log=self._log.append_log, parent=cw)
+            ov.adjustSize()
+            ov.setGeometry(
+                (cw.width() - ov.width()) // 2,
+                (cw.height() - ov.height()) // 2,
+                ov.width(), ov.height(),
+            )
+            ov.show()
+            ov.raise_()
+            self._animate_fade_in(ov)
+            self._ota_overlay = ov
+            self._log.append_log(
+                f"OTA: New version v{info.get('latest_version')} available (current v{info.get('current_version')})."
+            )
+        elif manual:
+            reason = info.get("reason")
+            if reason == "error":
+                msg = f"Update check failed ({info.get('error', 'network error')})."
+                self._toast_banner.pop(msg, 3600)
+                self._position_toast_banner()
+                self._log.append_log(f"OTA: {msg}")
+            else:
+                cur = info.get("current_version", "latest")
+                msg = f"SHAVIS is up to date (v{cur})"
+                self._toast_banner.pop(f"✓  {msg}", 3200)
+                self._position_toast_banner()
+                self._log.append_log(f"OTA: {msg}.")
+
     def _open_skills_hub(self):
         cw = self.centralWidget()
         if self._skills_hub_overlay and self._skills_hub_overlay.isVisible():
@@ -6600,6 +6927,12 @@ class MainWindow(QMainWindow):
             "desc": "Customize wake word, avatar style, and voice",
             "cat": "SETTINGS",
             "callback": self._open_customize,
+        })
+        actions.append({
+            "title": "🚀 Check for SHAVIS Updates (OTA)",
+            "desc": "Check GitHub repo releases for newer versions and apply OTA update",
+            "cat": "SYSTEM",
+            "callback": lambda: self._check_ota_updates(manual=True),
         })
 
         return actions

@@ -21,6 +21,7 @@ class SkillsHubOverlay(QWidget):
     closed = pyqtSignal()
     activate_requested = pyqtSignal(str, str)  # slug, name
     _import_done = pyqtSignal(int, str)
+    _gh_search_done = pyqtSignal(list, str)
 
     def __init__(self, palette: dict, parent=None):
         super().__init__(parent)
@@ -176,6 +177,7 @@ class SkillsHubOverlay(QWidget):
         root.addWidget(self._status_lbl)
 
         self._import_done.connect(self._on_import_finished)
+        self._gh_search_done.connect(self._on_gh_search_finished)
         self._refresh_stats()
         self._switch_tab(0)
         self._load_viral()
@@ -615,22 +617,95 @@ class SkillsHubOverlay(QWidget):
         local_row.addWidget(b_zip)
         lay.addLayout(local_row)
 
-        q_lbl = QLabel("🔥 Famous GitHub Skill Packs (1-Click Live Sync):")
+        q_lbl = QLabel("🔍 Live GitHub Skill & MCP Discovery:")
         q_lbl.setStyleSheet(f"color: {pri}; font-weight: bold;")
         lay.addWidget(q_lbl)
+
+        gh_row = QHBoxLayout()
+        self._gh_q = QLineEdit()
+        self._gh_q.setPlaceholderText("Search live GitHub repos (e.g. mcp server, whatsapp, finance, scraping, coding)...")
+        self._gh_q.returnPressed.connect(self._run_gh_search)
+        gh_row.addWidget(self._gh_q, stretch=1)
+        b_gh = QPushButton("🔎 SEARCH GITHUB")
+        b_gh.setCursor(Qt.CursorShape.PointingHandCursor)
+        b_gh.clicked.connect(self._run_gh_search)
+        gh_row.addWidget(b_gh)
+        lay.addLayout(gh_row)
+
+        gh_sc = QScrollArea()
+        gh_sc.setWidgetResizable(True)
+        gh_sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        gh_cont = QWidget()
+        self._gh_lay = QVBoxLayout(gh_cont)
+        self._gh_lay.setContentsMargins(0, 0, 6, 0)
+        self._gh_lay.setSpacing(6)
+        self._gh_lay.addStretch()
+        gh_sc.setWidget(gh_cont)
+        lay.addWidget(gh_sc, stretch=1)
+
+        packs_lbl = QLabel("🔥 Famous GitHub Skill Packs (1-Click Live Sync):")
+        packs_lbl.setStyleSheet(f"color: {pri}; font-weight: bold;")
+        lay.addWidget(packs_lbl)
+        pack_grid = QHBoxLayout()
+        pack_grid.setSpacing(6)
         for label, url in [
-            ("⬇ Anthropic Official Skills (github.com/anthropics/skills)", "https://github.com/anthropics/skills"),
-            ("⬇ Obra Superpowers Agentic Workflows (github.com/obra/superpowers)", "https://github.com/obra/superpowers"),
-            ("⬇ Composio Awesome Claude Skills (github.com/ComposioHQ/awesome-claude-skills)", "https://github.com/ComposioHQ/awesome-claude-skills"),
-            ("⬇ Obsidian Official Agent Skills (github.com/kepano/obsidian-skills)", "https://github.com/kepano/obsidian-skills"),
+            ("Anthropic Skills", "https://github.com/anthropics/skills"),
+            ("Obra Superpowers", "https://github.com/obra/superpowers"),
+            ("Awesome Claude", "https://github.com/ComposioHQ/awesome-claude-skills"),
+            ("Obsidian Skills", "https://github.com/kepano/obsidian-skills"),
+            ("MCP Servers", "https://github.com/modelcontextprotocol/servers"),
         ]:
-            btn = QPushButton(label)
+            btn = QPushButton(f"⬇ {label}")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda _=False, u=url: self._run_import(u))
-            lay.addWidget(btn)
-
-        lay.addStretch()
+            pack_grid.addWidget(btn)
+        lay.addLayout(pack_grid)
         return w
+
+    def _run_gh_search(self):
+        q = self._gh_q.text().strip()
+        if not q:
+            self._status_lbl.setText("Enter a keyword to search live GitHub skill/tool repositories.")
+            return
+        self._status_lbl.setText(f"Searching GitHub for '{q}'...")
+        def _bg():
+            rows = self._eng.search_github_live(q, limit=12)
+            msg = f"Found {len(rows)} GitHub repositories for '{q}'." if rows else f"No live GitHub matches found (or rate-limited) for '{q}'."
+            self._gh_search_done.emit(rows, msg)
+        threading.Thread(target=_bg, daemon=True).start()
+
+    def _on_gh_search_finished(self, rows: list, msg: str):
+        self._status_lbl.setText(msg)
+        self._clear_layout(self._gh_lay)
+        border = self._p.get("BORDER", "#12354a")
+        pri = self._p.get("PRI", "#00d4ff")
+        txt_med = self._p.get("TEXT_MED", "#7bbad0")
+        white = self._p.get("WHITE", "#eef9ff")
+        for r in rows:
+            card = QFrame()
+            card.setStyleSheet(
+                f"QFrame {{ background: rgba(10, 24, 40, 195); border: 1px solid {border}; border-radius: 10px; }}"
+                f"QFrame:hover {{ border-color: {pri}; }}"
+            )
+            cl = QHBoxLayout(card)
+            cl.setContentsMargins(12, 8, 12, 8)
+            info = QVBoxLayout()
+            stars = int(r.get("stars") or 0)
+            st_s = f"★ {stars/1000:.1f}K" if stars >= 1000 else f"★ {stars}"
+            t = QLabel(f"{r['name']}   [{st_s} · {r['category']}]")
+            t.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+            t.setStyleSheet(f"color: {white};")
+            info.addWidget(t)
+            d = QLabel(r["description"][:145])
+            d.setWordWrap(True)
+            d.setStyleSheet(f"color: {txt_med};")
+            info.addWidget(d)
+            cl.addLayout(info, stretch=1)
+            imp = QPushButton("⬇ INSTALL REPO")
+            imp.setCursor(Qt.CursorShape.PointingHandCursor)
+            imp.clicked.connect(lambda _=False, u=r["url"]: self._run_import(u))
+            cl.addWidget(imp)
+            self._gh_lay.insertWidget(self._gh_lay.count() - 1, card)
 
     def _pick_md(self):
         p, _ = QFileDialog.getOpenFileName(self, "Select SKILL.md", "", "Markdown (*.md);;All Files (*.*)")

@@ -17,7 +17,8 @@ PLUGIN = {
         "'search' (search installed skills), 'activate' (load full playbook instructions), "
         "'enable'/'disable'/'uninstall' (toggle or remove skill), "
         "'import' (import from GitHub URL, ZIP, file, or folder), 'create' (save custom SKILL.md), "
-        "'marketplace' (search OpenClaw catalog), 'stats', or 'open_ui' (open the Skill Store window)."
+        "'marketplace' (search OpenClaw catalog), 'search_github' (search live GitHub repos), "
+        "'stats', or 'open_ui' (open the Skill Store window)."
     ),
     "parameters": {
         "type": "OBJECT",
@@ -26,7 +27,7 @@ PLUGIN = {
                 "type": "STRING",
                 "description": (
                     "Action: 'install', 'featured', 'search', 'activate', 'enable', 'disable', "
-                    "'uninstall', 'import', 'create', 'marketplace', 'stats', or 'open_ui'"
+                    "'uninstall', 'import', 'create', 'marketplace', 'search_github', 'stats', or 'open_ui'"
                 ),
             },
             "query": {
@@ -220,6 +221,18 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
         if player:
             player.write_log(f"SKILLS: Created custom skill '{rec['name']}' in {rec['category']}.")
         return f"Created and saved skill '{rec['name']}' in skills/custom/{rec['slug']}/SKILL.md."
+
+    if action == "search_github":
+        rows = eng.search_github_live(query=query or category, limit=10)
+        if not rows:
+            return f"No live GitHub repositories matched '{query}'."
+        lines = [f"Live GitHub repositories for '{query}' ({len(rows)} shown):"]
+        for r in rows[:10]:
+            lines.append(f"• {r['name']} (★ {r['stars']:,} · {r['category']}): {r['description'][:90]} — {r['url']}")
+        txt = "\n".join(lines)
+        if player and hasattr(player, "show_content"):
+            player.show_content(f"GITHUB DISCOVERY · {query}", txt)
+        return txt
 
     if action == "marketplace":
         rows = eng.search_marketplace(query=query, category=category, limit=12)
