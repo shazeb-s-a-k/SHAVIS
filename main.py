@@ -1879,136 +1879,133 @@ class ShavisLive:
     async def _receive_audio(self):
         print("[SHAVIS] 👂 Recv started")
         out_buf, in_buf = [], []
+        had_turn_audio = False
 
         try:
-            async for response in self.session.receive():
+            # AsyncSession.receive() yields one complete model turn and returns
+            # after every turn_complete (SDK design). Loop continuously so the
+            # same live WebSocket stays open across turns and tool calls.
+            while True:
+                yielded = False
+                async for response in self.session.receive():
+                    yielded = True
 
-                # ── Proactive GoAway rotation ────────────────────────────
-                if getattr(response, "go_away", None) is not None and not self._go_away_pending:
-                    self._go_away_pending = True
-                    print("[SHAVIS] 🔄 Server GoAway received — scheduling seamless refresh")
+                    # ── Proactive GoAway rotation ────────────────────────────
+                    if getattr(response, "go_away", None) is not None and not self._go_away_pending:
+                        self._go_away_pending = True
+                        print("[SHAVIS] 🔄 Server GoAway received — scheduling seamless refresh")
 
-                self._clear_stall()
+                    self._clear_stall()
 
-                # ── Session resumption ───────────────────────────────────
-                _sru = getattr(response, "session_resumption_update", None)
-                if _sru is not None:
-                    if getattr(_sru, "resumable", False) and getattr(_sru, "new_handle", None):
-                        if self._resume_handle is None:
-                            print("[SHAVIS] 🔗 Session resumption armed")
-                        self._resume_handle = _sru.new_handle
+                    # ── Session resumption ───────────────────────────────────
+                    _sru = getattr(response, "session_resumption_update", None)
+                    if _sru is not None:
+                        if getattr(_sru, "resumable", False) and getattr(_sru, "new_handle", None):
+                            if self._resume_handle is None:
+                                print("[SHAVIS] 🔗 Session resumption armed")
+                            self._resume_handle = _sru.new_handle
 
-                if response.data:
-                    if self._interrupted:
-                        pass  # discard: interrupted
-                    else:
-                        if self._turn_done_event and self._turn_done_event.is_set():
-                            self._turn_done_event.clear()
-                        # Split into ~50 ms chunks so interrupt() stops audio within 50 ms
-                        # (24000 Hz × 2 bytes/sample × 0.05 s = 2400 bytes per slice)
-                        _audio_data = response.data
-                        _SLICE = 2400
-                        for _i in range(0, len(_audio_data), _SLICE):
-                            self.audio_in_queue.put_nowait(_audio_data[_i : _i + _SLICE])
-
-                if response.server_content:
-                    sc = response.server_content
-
-                    if sc.output_transcription and sc.output_transcription.text:
-                        txt = _clean_transcript(sc.output_transcription.text)
-                        # A turn that involves a tool call passes through
-                        # several turn_completes, and the API re-sends the
-                        # tail of the transcript across them. Comparing only
-                        # against the previous chunk missed that — once
-                        # out_buf had been flushed and emptied, the repeat
-                        # sailed straight back in, which logged the answer
-                        # twice AND made the avatar mouth it twice.
-                        if txt and not _is_repeat_chunk(txt, out_buf):
-                            out_buf.append(txt)
-                            # Hand the words to the mouth as they arrive, so
-                            # the avatar can form the consonants the audio
-                            # alone cannot show. Pure string work — it adds
-                            # nothing measurable to the response path.
-                            self._visemes.feed_text(txt)
-
-                    if sc.input_transcription and sc.input_transcription.text:
-                        txt = _clean_transcript(sc.input_transcription.text)
-                        if txt:
-                            in_buf.append(txt)
-                            self._last_user_speech = time.monotonic()
-
-                    if sc.turn_complete:
-                        if self._turn_done_event:
-                            self._turn_done_event.set()
-
-                        # If this turn_complete ends an interrupted response, clear the
-                        # flag and skip all further processing for that turn.
+                    if response.data:
+                        had_turn_audio = True
                         if self._interrupted:
-                            self._interrupted = False
-                            in_buf  = []
+                            pass  # discard: interrupted
+                        else:
+                            if self._turn_done_event and self._turn_done_event.is_set():
+                                self._turn_done_event.clear()
+                            # Split into ~50 ms chunks so interrupt() stops audio within 50 ms
+                            # (24000 Hz × 2 bytes/sample × 0.05 s = 2400 bytes per slice)
+                            _audio_data = response.data
+                            _SLICE = 2400
+                            for _i in range(0, len(_audio_data), _SLICE):
+                                self.audio_in_queue.put_nowait(_audio_data[_i : _i + _SLICE])
+
+                    if response.server_content:
+                        sc = response.server_content
+
+                        if sc.output_transcription and sc.output_transcription.text:
+                            txt = _clean_transcript(sc.output_transcription.text)
+                            if txt and not _is_repeat_chunk(txt, out_buf):
+                                out_buf.append(txt)
+                                self._visemes.feed_text(txt)
+
+                        if sc.input_transcription and sc.input_transcription.text:
+                            txt = _clean_transcript(sc.input_transcription.text)
+                            if txt:
+                                in_buf.append(txt)
+                                self._last_user_speech = time.monotonic()
+
+                        if sc.turn_complete:
+                            if self._turn_done_event:
+                                self._turn_done_event.set()
+
+                            if self._interrupted:
+                                self._interrupted = False
+                                in_buf  = []
+                                out_buf = []
+                                had_turn_audio = False
+                                self._visemes.reset()
+                                continue
+
+                            full_in = " ".join(in_buf).strip()
+                            if full_in:
+                                self._last_out_logged = ""   # new exchange
+                                self.ui.write_log(f"You: {full_in}")
+                                self._append_session_log(f"User: {full_in}")
+                                if self._dashboard:
+                                    asyncio.create_task(self._dashboard.broadcast({
+                                        "type": "log", "speaker": "user",
+                                        "text": full_in,
+                                        "ts": datetime.now().isoformat(),
+                                    }))
+                            in_buf = []
+
+                            full_out = " ".join(out_buf).strip()
+                            if full_out and len(full_out) >= _REPEAT_MIN and self._last_out_logged:
+                                if full_out in self._last_out_logged:
+                                    full_out = ""
+                            if full_out:
+                                self._last_out_logged = full_out
+                                self.ui.write_log(f"{self._asst_name}: {full_out}")
+                                self._append_session_log(f"{self._asst_name}: {full_out}")
+                                if self._dashboard:
+                                    asyncio.create_task(self._dashboard.broadcast({
+                                        "type": "log", "speaker": "shavis",
+                                        "text": full_out,
+                                        "ts": datetime.now().isoformat(),
+                                    }))
                             out_buf = []
-                            self._visemes.reset()
-                            continue
 
-                        full_in = " ".join(in_buf).strip()
-                        if full_in:
-                            self._last_out_logged = ""   # new exchange
-                            self.ui.write_log(f"You: {full_in}")
-                            self._append_session_log(f"User: {full_in}")
-                            if self._dashboard:
-                                asyncio.create_task(self._dashboard.broadcast({
-                                    "type": "log", "speaker": "user",
-                                    "text": full_in,
-                                    "ts": datetime.now().isoformat(),
-                                }))
-                        in_buf = []
+                            turn_had_reply = bool(full_out or had_turn_audio)
+                            had_turn_audio = False
 
-                        full_out = " ".join(out_buf).strip()
-                        # Second line of defence: even if a repeat slips
-                        # into a *fresh* buffer after a flush, never log the
-                        # same answer (or a tail of it) twice in a row.
-                        if full_out and len(full_out) >= _REPEAT_MIN and self._last_out_logged:
-                            if full_out in self._last_out_logged:
-                                full_out = ""
-                        if full_out:
-                            self._last_out_logged = full_out
-                            self.ui.write_log(f"{self._asst_name}: {full_out}")
-                            self._append_session_log(f"{self._asst_name}: {full_out}")
-                            if self._dashboard:
-                                asyncio.create_task(self._dashboard.broadcast({
-                                    "type": "log", "speaker": "shavis",
-                                    "text": full_out,
-                                    "ts": datetime.now().isoformat(),
-                                }))
-                        out_buf = []
+                            if self._vision_close_pending and turn_had_reply:
+                                # Only close camera after the real vision answer turn (skip empty tool-ack turn)
+                                self._vision_close_pending = False
+                                self._vision_busy = False
+                                async def _cam_close():
+                                    await asyncio.sleep(2.0)
+                                    self.ui.stop_camera_stream()
+                                asyncio.create_task(_cam_close())
 
-                        if self._vision_close_pending:
-                            # This turn_complete IS the vision answer — close camera + release busy flag
-                            self._vision_close_pending = False
-                            self._vision_busy = False
-                            async def _cam_close():
-                                await asyncio.sleep(2.0)
-                                self.ui.stop_camera_stream()
-                            asyncio.create_task(_cam_close())
+                            if self._go_away_pending:
+                                self._go_away_pending = False
+                                self.request_reconnect(keep_context=True, reason="session refresh")
 
-                        if self._go_away_pending:
-                            self._go_away_pending = False
-                            self.request_reconnect(keep_context=True, reason="session refresh")
+                    if response.tool_call:
+                        fn_responses = []
+                        for fc in response.tool_call.function_calls:
+                            print(f"[SHAVIS] 📞 {fc.name}")
+                            fr = await self._execute_tool(fc)
+                            fn_responses.append(fr)
+                        await self.session.send_tool_response(
+                            function_responses=fn_responses
+                        )
+                        await self._flush_pending_vision()
 
-                if response.tool_call:
-                    fn_responses = []
-                    for fc in response.tool_call.function_calls:
-                        print(f"[SHAVIS] 📞 {fc.name}")
-                        fr = await self._execute_tool(fc)
-                        fn_responses.append(fr)
-                    await self.session.send_tool_response(
-                        function_responses=fn_responses
-                    )
-                    await self._flush_pending_vision()
-
-            # WebSocket closed cleanly (EOF) — unwind TaskGroup to reconnect smoothly.
-            print("[SHAVIS] 🔄 Receive stream ended — reconnecting cleanly")
-            raise _ReconnectSignal(keep_context=True)
+                if not yielded:
+                    # WebSocket closed cleanly (EOF) — unwind TaskGroup to reconnect smoothly.
+                    print("[SHAVIS] 🔄 Receive stream ended — reconnecting cleanly")
+                    raise _ReconnectSignal(keep_context=True)
         except _ReconnectSignal:
             raise
         except Exception as e:
