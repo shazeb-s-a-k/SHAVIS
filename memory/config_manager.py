@@ -105,12 +105,50 @@ def save_voice(voice_name: str) -> None:
     CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
 
 
-def get_wake_word_enabled() -> bool:
-    """Whether local wake-word gating is on (assistant sleeps until 'Hey Shavis')."""
-    return load_api_keys().get("wake_word_enabled", False)
+DEFAULT_WAKE_THRESHOLD = 0.35
+WAKE_MODEL_CHOICES = ("auto", "hey_shavis", "hey_jarvis", "custom")
 
 
-def save_wake_word_enabled(enabled: bool) -> None:
+def _normalize_wake_config(raw: dict | None, enabled_fallback: bool = False) -> dict:
+    cfg = {
+        "enabled": bool(enabled_fallback),
+        "threshold": DEFAULT_WAKE_THRESHOLD,
+        "model": "auto",
+        "custom_model_path": "",
+        "wake_agc": True,
+        "cooldown_sec": 2.0,
+    }
+    if isinstance(raw, dict):
+        if "enabled" in raw:
+            cfg["enabled"] = bool(raw["enabled"])
+        if "threshold" in raw:
+            try:
+                cfg["threshold"] = round(max(0.10, min(0.90, float(raw["threshold"]))), 2)
+            except (TypeError, ValueError):
+                pass
+        if "model" in raw:
+            m = str(raw["model"] or "auto").strip().lower()
+            cfg["model"] = m if m in WAKE_MODEL_CHOICES else "auto"
+        if "custom_model_path" in raw:
+            cfg["custom_model_path"] = str(raw["custom_model_path"] or "").strip()
+        if "wake_agc" in raw:
+            cfg["wake_agc"] = bool(raw["wake_agc"])
+        if "cooldown_sec" in raw:
+            try:
+                cfg["cooldown_sec"] = round(max(0.5, min(10.0, float(raw["cooldown_sec"]))), 1)
+            except (TypeError, ValueError):
+                pass
+    return cfg
+
+
+def get_wake_config() -> dict:
+    """Return normalized wake-word settings from api_keys.json."""
+    data = load_api_keys()
+    return _normalize_wake_config(data.get("wake_config"), bool(data.get("wake_word_enabled", False)))
+
+
+def save_wake_config(**fields) -> dict:
+    """Persist one or more wake-word settings cleanly."""
     ensure_config_dir()
     data: dict = {}
     if CONFIG_FILE.exists():
@@ -118,8 +156,22 @@ def save_wake_word_enabled(enabled: bool) -> None:
             data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
         except Exception:
             data = {}
-    data["wake_word_enabled"] = bool(enabled)
+    cur = _normalize_wake_config(data.get("wake_config"), bool(data.get("wake_word_enabled", False)))
+    cur.update(fields)
+    norm = _normalize_wake_config(cur, cur.get("enabled", False))
+    data["wake_config"] = norm
+    data["wake_word_enabled"] = bool(norm["enabled"])
     CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
+    return norm
+
+
+def get_wake_word_enabled() -> bool:
+    """Whether local wake-word gating is on (assistant sleeps until wake phrase)."""
+    return bool(load_api_keys().get("wake_word_enabled", False))
+
+
+def save_wake_word_enabled(enabled: bool) -> None:
+    save_wake_config(enabled=bool(enabled))
 
 
 def get_push_to_talk_enabled() -> bool:

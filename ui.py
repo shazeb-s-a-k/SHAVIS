@@ -2442,11 +2442,9 @@ class ExtraSettingsOverlay(QWidget):
                 if api_file.exists():
                     data = json.loads(api_file.read_text(encoding="utf-8"))
                 data["gemini_api_key"] = self.api_key_input.text().strip()
-
-                timeout_val = self.sleep_options[self.sleep_combo.currentText()]
-                save_sleep_timeout(timeout_val)
-
-                api_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+                timeout_val = float(self.sleep_options[self.sleep_combo.currentText()])
+                data["sleep_timeout"] = timeout_val
+                api_file.write_text(json.dumps(data, indent=4), encoding="utf-8")
                 self.hide()
             except Exception as e:
                 print(f"Failed to save API key: {e}")
@@ -3745,6 +3743,381 @@ class AudioDeviceOverlay(_HudOverlay):
             self.picked.emit()
 
 
+class WakeConfigOverlay(_HudOverlay):
+    """Wake Word Settings, Sensitivity Tuning & Live Phrase Tester."""
+
+    config_saved = pyqtSignal(dict)
+    test_pause_changed = pyqtSignal(bool)
+    _OW = 540
+
+    def __init__(self, telemetry_cb=None, parent=None):
+        super().__init__(parent)
+        self._telemetry_cb = telemetry_cb
+        self._test_det = None
+        self._test_stream = None
+        self._test_timer = QTimer(self)
+        self._test_timer.setInterval(90)
+        self._test_timer.timeout.connect(self._on_tick)
+
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"""
+            WakeConfigOverlay {{
+                background: rgba(2, 10, 18, 248);
+                border: 1px solid {C.PRI};
+                border-radius: 10px;
+            }}
+        """)
+        self.setFixedWidth(self._OW)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 18, 22, 18)
+        lay.setSpacing(8)
+
+        hdr = QLabel("🎙  WAKE WORD CONFIGURATION & LIVE TEST")
+        hdr.setFont(QFont("Courier New", 11, QFont.Weight.Bold))
+        hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        lay.addWidget(hdr)
+
+        sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
+        sep.setStyleSheet(f"color: {C.BORDER};")
+        lay.addWidget(sep)
+
+        _combo_css = (
+            f"QComboBox {{ background: #030d14; color: {C.TEXT}; border: 1px solid {C.BORDER_B}; "
+            f"border-radius: 4px; padding: 4px 8px; }}"
+            f"QComboBox QAbstractItemView {{ background: #030d14; color: {C.TEXT}; selection-background-color: {C.PRI_GHO}; }}"
+        )
+        _btn_small = (
+            f"QPushButton {{ background: transparent; color: {C.PRI}; border: 1px solid {C.BORDER_B}; "
+            f"border-radius: 4px; padding: 0 10px; font-family: 'Courier New'; font-size: 9pt; }}"
+            f"QPushButton:hover {{ background: {C.PRI_GHO}; border-color: {C.PRI}; }}"
+        )
+        _slider_css = (
+            f"QSlider::groove:horizontal {{ height: 6px; background: #051824; border: 1px solid {C.BORDER}; border-radius: 3px; }}"
+            f"QSlider::sub-page:horizontal {{ background: {C.PRI}; border-radius: 3px; }}"
+            f"QSlider::handle:horizontal {{ width: 14px; height: 14px; margin: -5px 0; border-radius: 7px; "
+            f"background: {C.WHITE}; border: 2px solid {C.PRI}; }}"
+        )
+        _chk_css = (
+            f"QCheckBox {{ color: {C.TEXT}; background: transparent; font-family: 'Courier New'; font-size: 8.5pt; spacing: 6px; }}"
+            f"QCheckBox::indicator {{ width: 13px; height: 13px; border: 1px solid {C.BORDER_B}; border-radius: 2px; background: #030d14; }}"
+            f"QCheckBox::indicator:checked {{ background: {C.PRI}; border-color: {C.PRI}; }}"
+        )
+
+        from core.wake_word import list_available_wake_models, resolve_wake_model
+        from memory.config_manager import get_wake_config
+        cfg = get_wake_config()
+
+        lbl_m = QLabel("ACTIVE WAKE MODEL")
+        lbl_m.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        lbl_m.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        lay.addWidget(lbl_m)
+
+        m_row = QHBoxLayout(); m_row.setSpacing(6)
+        self._model_box = QComboBox()
+        self._model_box.setFont(QFont("Courier New", 9))
+        self._model_box.setFixedHeight(28)
+        self._model_box.setStyleSheet(_combo_css)
+        for item in list_available_wake_models():
+            self._model_box.addItem(item["label"], item["id"])
+        idx = self._model_box.findData(cfg["model"])
+        if idx >= 0:
+            self._model_box.setCurrentIndex(idx)
+        m_row.addWidget(self._model_box, 1)
+
+        browse_btn = QPushButton("📂 .ONNX")
+        browse_btn.setFixedHeight(28)
+        browse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        browse_btn.setStyleSheet(_btn_small)
+        browse_btn.clicked.connect(self._browse_onnx)
+        m_row.addWidget(browse_btn)
+        lay.addLayout(m_row)
+
+        self._custom_path = cfg.get("custom_model_path", "")
+        _, cur_phrase, cur_label = resolve_wake_model(cfg["model"], self._custom_path)
+        self._model_note = QLabel(
+            f"Active phrase: '{cur_phrase}' ({cur_label}). "
+            f"Note: hey_shavis_v2.onnx (103 KB) works best at calm/moderate pace; "
+            f"if fast/noisy speech still struggles, try Balanced/Sensitive (0.25–0.35), "
+            f"Hey Jarvis fallback, or retrain hey_shavis_v3.onnx."
+        )
+        self._model_note.setWordWrap(True)
+        self._model_note.setFont(QFont("Courier New", 8))
+        self._model_note.setStyleSheet(f"color: {C.TEXT_MED}; background: rgba(0,20,34,120); border: 1px solid {C.BORDER}; border-radius: 4px; padding: 6px;")
+        lay.addWidget(self._model_note)
+
+        t_hdr = QHBoxLayout()
+        t_lbl = QLabel("DETECTION THRESHOLD (LOWER = MORE SENSITIVE)")
+        t_lbl.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        t_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+        self._thr_val_lbl = QLabel(f"{cfg['threshold']:.2f}")
+        self._thr_val_lbl.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
+        self._thr_val_lbl.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        t_hdr.addWidget(t_lbl); t_hdr.addStretch(); t_hdr.addWidget(self._thr_val_lbl)
+        lay.addLayout(t_hdr)
+
+        self._thr_slider = QSlider(Qt.Orientation.Horizontal)
+        self._thr_slider.setRange(15, 80)
+        self._thr_slider.setValue(int(round(cfg["threshold"] * 100)))
+        self._thr_slider.setStyleSheet(_slider_css)
+        self._thr_slider.valueChanged.connect(self._on_ui_changed)
+        lay.addWidget(self._thr_slider)
+
+        p_row = QHBoxLayout(); p_row.setSpacing(6)
+        for name, val in (("Sensitive (0.25)", 25), ("Balanced (0.35)", 35), ("Strict (0.55)", 55)):
+            pb = QPushButton(name)
+            pb.setFixedHeight(24)
+            pb.setCursor(Qt.CursorShape.PointingHandCursor)
+            pb.setStyleSheet(_btn_small)
+            pb.clicked.connect(lambda _=False, v=val: self._thr_slider.setValue(v))
+            p_row.addWidget(pb, 1)
+        lay.addLayout(p_row)
+
+        opt_row = QHBoxLayout(); opt_row.setSpacing(10)
+        self._agc_chk = QCheckBox("Wake Auto-Gain (AGC for quiet mics)")
+        self._agc_chk.setChecked(bool(cfg.get("wake_agc", True)))
+        self._agc_chk.setStyleSheet(_chk_css)
+        self._agc_chk.toggled.connect(self._on_ui_changed)
+        opt_row.addWidget(self._agc_chk, 1)
+
+        cd_lbl = QLabel("Cooldown:")
+        cd_lbl.setFont(QFont("Courier New", 8))
+        cd_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        opt_row.addWidget(cd_lbl)
+        self._cd_box = QComboBox()
+        self._cd_box.setFont(QFont("Courier New", 8))
+        self._cd_box.setFixedHeight(24)
+        self._cd_box.setStyleSheet(_combo_css)
+        for secs in (1.0, 2.0, 3.5, 5.0):
+            self._cd_box.addItem(f"{secs:.1f}s", secs)
+        cidx = self._cd_box.findData(round(float(cfg.get("cooldown_sec", 2.0)), 1))
+        if cidx >= 0:
+            self._cd_box.setCurrentIndex(cidx)
+        opt_row.addWidget(self._cd_box)
+        lay.addLayout(opt_row)
+
+        # Live Confidence Bar + Test Controls
+        self._score_bar = QProgressBar()
+        self._score_bar.setRange(0, 100)
+        self._score_bar.setValue(0)
+        self._score_bar.setFixedHeight(16)
+        self._score_bar.setFormat("Wake Confidence: %p%")
+        self._score_bar.setStyleSheet(f"""
+            QProgressBar {{
+                background: #020b12; color: {C.WHITE};
+                border: 1px solid {C.BORDER_B}; border-radius: 4px;
+                text-align: center; font-family: 'Courier New'; font-size: 8pt;
+            }}
+            QProgressBar::chunk {{ background: {C.PRI}; border-radius: 3px; }}
+        """)
+        lay.addWidget(self._score_bar)
+
+        self._live_lbl = QLabel("Press 'LIVE TEST' and say your wake phrase to see real-time score.")
+        self._live_lbl.setFont(QFont("Courier New", 8))
+        self._live_lbl.setWordWrap(True)
+        self._live_lbl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
+        lay.addWidget(self._live_lbl)
+
+        t_row = QHBoxLayout(); t_row.setSpacing(6)
+        self._test_btn = QPushButton("🎙  LIVE WAKE TEST")
+        self._test_btn.setFixedHeight(28)
+        self._test_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._test_btn.setStyleSheet(_btn_small)
+        self._test_btn.clicked.connect(self._toggle_test)
+        t_row.addWidget(self._test_btn, 1)
+
+        reset_pk = QPushButton("↺ RESET PEAK")
+        reset_pk.setFixedHeight(28)
+        reset_pk.setCursor(Qt.CursorShape.PointingHandCursor)
+        reset_pk.setStyleSheet(_btn_small)
+        reset_pk.clicked.connect(self._reset_peak)
+        t_row.addWidget(reset_pk)
+        lay.addLayout(t_row)
+
+        b_row = QHBoxLayout(); b_row.setSpacing(8)
+        save_btn = QPushButton("▸  SAVE && APPLY")
+        save_btn.setFixedHeight(32)
+        save_btn.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
+        save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        save_btn.setStyleSheet(f"""
+            QPushButton {{ background: transparent; color: {C.PRI};
+                border: 1px solid {C.PRI_DIM}; border-radius: 3px; }}
+            QPushButton:hover {{ background: {C.PRI_GHO}; border-color: {C.PRI}; }}
+        """)
+        save_btn.clicked.connect(self._apply)
+        b_row.addWidget(save_btn, 2)
+
+        close_btn = QPushButton("CLOSE")
+        close_btn.setFixedHeight(32)
+        close_btn.setFont(QFont("Courier New", 9))
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_btn.setStyleSheet(f"""
+            QPushButton {{ background: transparent; color: {C.TEXT_MED};
+                border: 1px solid {C.BORDER}; border-radius: 3px; }}
+            QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
+        """)
+        close_btn.clicked.connect(self.hide)
+        b_row.addWidget(close_btn, 1)
+        lay.addLayout(b_row)
+
+        self._model_box.currentIndexChanged.connect(self._on_model_changed)
+
+    def _browse_onnx(self):
+        from PyQt6.QtWidgets import QFileDialog
+        p, _ = QFileDialog.getOpenFileName(
+            self, "Select OpenWakeWord ONNX Model", "", "ONNX Wake Models (*.onnx)"
+        )
+        if not p:
+            return
+        self._custom_path = p
+        idx = self._model_box.findData("custom")
+        if idx >= 0:
+            self._model_box.setCurrentIndex(idx)
+        self._on_model_changed()
+
+    def _on_model_changed(self):
+        from core.wake_word import resolve_wake_model
+        mc = self._model_box.currentData() or "auto"
+        _, ph, lbl = resolve_wake_model(mc, self._custom_path)
+        self._model_note.setText(
+            f"Selected: '{ph}' ({lbl}). "
+            f"Tip: hey_shavis_v2.onnx works best at 0.25–0.35 threshold with AGC enabled; "
+            f"use Hey Jarvis or retrain hey_shavis_v3 if noisy room detection misses."
+        )
+        if self._test_det is not None:
+            self._stop_test()
+            self._start_test()
+
+    def _on_ui_changed(self):
+        thr = self._thr_slider.value() / 100.0
+        self._thr_val_lbl.setText(f"{thr:.2f}")
+        if self._test_det is not None:
+            self._test_det.update_config(
+                threshold=thr,
+                wake_agc=self._agc_chk.isChecked(),
+            )
+
+    def _reset_peak(self):
+        if self._test_det is not None:
+            self._test_det.reset_peak()
+        self._score_bar.setValue(0)
+        self._live_lbl.setText("Peak reset — say your wake phrase.")
+
+    def _toggle_test(self):
+        if self._test_stream is not None:
+            self._stop_test()
+            self._live_lbl.setText("Live wake test stopped.")
+        else:
+            self._start_test()
+
+    def _start_test(self):
+        try:
+            import sounddevice as sd
+            from core.audio_devices import resolve
+            from core.wake_word import WakeWordDetector
+            from memory.config_manager import get_input_device
+
+            thr = self._thr_slider.value() / 100.0
+            mc = self._model_box.currentData() or "auto"
+            cd = float(self._cd_box.currentData() or 2.0)
+
+            self.test_pause_changed.emit(True)
+            self._test_det = WakeWordDetector(
+                on_detect=lambda _s=0.0: None,
+                threshold=thr,
+                model_choice=mc,
+                custom_model_path=self._custom_path,
+                wake_agc=self._agc_chk.isChecked(),
+                cooldown_sec=cd,
+            )
+            if not self._test_det.start():
+                err = self._test_det.status().get("last_error") or "Model load failed"
+                self._stop_test()
+                self._live_lbl.setText(f"Could not start detector: {err}")
+                return
+
+            in_idx = resolve(get_input_device(), "input")
+            def _cb(indata, frames, ti, st):
+                if self._test_det is not None:
+                    self._test_det.feed(indata)
+
+            self._test_stream = sd.InputStream(
+                samplerate=16000, channels=1, dtype="int16",
+                blocksize=1024, device=in_idx, callback=_cb,
+            )
+            self._test_stream.start()
+            self._test_timer.start()
+            self._test_btn.setText("⏹  STOP TEST")
+            self._live_lbl.setText("Listening locally — say your wake phrase clearly now...")
+        except Exception as e:
+            self._stop_test()
+            self._live_lbl.setText(f"Mic test failed: {e}")
+
+    def _stop_test(self):
+        self._test_timer.stop()
+        if self._test_stream is not None:
+            try:
+                self._test_stream.stop()
+                self._test_stream.close()
+            except Exception:
+                pass
+            self._test_stream = None
+        if self._test_det is not None:
+            try:
+                self._test_det.stop()
+            except Exception:
+                pass
+            self._test_det = None
+        self.test_pause_changed.emit(False)
+        self._test_btn.setText("🎙  LIVE WAKE TEST")
+
+    def _on_tick(self):
+        if self._test_det is None:
+            return
+        st = self._test_det.status()
+        last = float(st.get("last_score", 0.0))
+        peak = float(st.get("peak_score", 0.0))
+        thr = float(st.get("threshold", 0.35))
+        det_n = int(st.get("detections", 0))
+        pct = min(100, int(round(last * 100)))
+        self._score_bar.setValue(pct)
+        hit = peak >= thr
+        color = C.GREEN if last >= thr else (C.ACC if last >= thr * 0.6 else C.PRI)
+        self._score_bar.setStyleSheet(f"""
+            QProgressBar {{
+                background: #020b12; color: {C.WHITE};
+                border: 1px solid {C.GREEN if hit else C.BORDER_B}; border-radius: 4px;
+                text-align: center; font-family: 'Courier New'; font-size: 8pt;
+            }}
+            QProgressBar::chunk {{ background: {color}; border-radius: 3px; }}
+        """)
+        self._live_lbl.setText(
+            f"Phrase: {st.get('active_phrase')}  |  Live: {last:.2f}  |  Peak: {peak:.2f} "
+            f"(Thr {thr:.2f})  |  Triggered: {det_n}x"
+        )
+
+    def hideEvent(self, ev):
+        self._stop_test()
+        super().hideEvent(ev)
+
+    def closeEvent(self, ev):
+        self._stop_test()
+        super().closeEvent(ev)
+
+    def _apply(self):
+        from memory.config_manager import save_wake_config
+        self._stop_test()
+        saved = save_wake_config(
+            threshold=round(self._thr_slider.value() / 100.0, 2),
+            model=self._model_box.currentData() or "auto",
+            custom_model_path=self._custom_path,
+            wake_agc=self._agc_chk.isChecked(),
+            cooldown_sec=float(self._cd_box.currentData() or 2.0),
+        )
+        self.config_saved.emit(saved)
+        self.hide()
+
+
 class MemoryOverlay(_HudOverlay):
     """Everything SHAVIS has stored about you, and when it learned it.
 
@@ -4649,6 +5022,8 @@ class MainWindow(QMainWindow):
         self.get_plugin_settings = None # callable: () -> list[dict] settings schemas, set by ShavisLive
         self.on_wake_toggle    = None   # callable: (enable: bool) -> str, set by ShavisLive
         self.on_wake_manual    = None   # callable: () -> None — manual sleep/wake
+        self.on_wake_config_changed = None  # callable: (cfg: dict) -> None
+        self.wake_telemetry    = None   # callable: () -> dict
         self.on_push_to_talk   = None   # callable: (enable: bool) -> str scope
         self.ptt_hold          = None   # callable: (held: bool) -> None — windowed chord
         self.wake_get_state    = None   # callable: () -> dict {enabled, awake, ready}
@@ -6048,6 +6423,13 @@ class MainWindow(QMainWindow):
         self._wake_sleep_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._wake_sleep_btn.clicked.connect(self._tap_wake_manual)
         lay.addWidget(self._wake_sleep_btn)
+        self._wake_cfg_btn = QPushButton("⚙  WAKE SETTINGS & TEST")
+        self._wake_cfg_btn.setFixedHeight(26)
+        self._wake_cfg_btn.setFont(QFont("Courier New", 7))
+        self._wake_cfg_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._wake_cfg_btn.setStyleSheet(_BTN_STYLE_DIM)
+        self._wake_cfg_btn.clicked.connect(self._open_wake_config)
+        lay.addWidget(self._wake_cfg_btn)
         # Neutral placeholder now; the real state (which may load the model to
         # check readiness) is resolved lazily the first time the drawer opens.
         self._wake_btn.setText("🎙  WAKE WORD")
@@ -7656,6 +8038,22 @@ class MainWindow(QMainWindow):
     def _on_mic_test_pause(self, paused: bool):
         if self.on_mic_test_pause:
             self.on_mic_test_pause(paused)
+    def _open_wake_config(self):
+        ov = WakeConfigOverlay(telemetry_cb=self.wake_telemetry, parent=self.centralWidget())
+        ov.config_saved.connect(self._on_wake_config_applied)
+        ov.test_pause_changed.connect(self._on_mic_test_pause)
+        self._centre_overlay(ov)
+        self._wake_cfg_overlay = ov
+    def _on_wake_config_applied(self, cfg: dict):
+        self._log.append_log(
+            f"SYS: Wake config updated (model={cfg.get('model')}, threshold={cfg.get('threshold'):.2f}, agc={cfg.get('wake_agc')})."
+        )
+        if self.on_wake_config_changed:
+            try:
+                self.on_wake_config_changed(cfg)
+            except Exception as e:
+                print(f"[WakeConfig] Apply callback failed: {e}")
+        self._refresh_wake_btns()
     # ── Memory panel ─────────────────────────────────────────────────────────
     def _open_memory_panel(self):
         ov = MemoryOverlay(parent=self.centralWidget())

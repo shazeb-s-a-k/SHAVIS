@@ -117,9 +117,9 @@ from actions.background_monitor import (
 from actions.web_search        import _news as _fetch_news_sync
 from memory.config_manager     import (
     get_brief_enabled, get_media_resolution, get_proactive_audio_enabled,
-    get_push_to_talk_enabled, get_thinking_enabled, get_turn_tuning, get_voice,
-    get_wake_word_enabled, save_wake_word_enabled,    get_input_device, get_output_device,
-    get_mic_profile,
+    get_push_to_talk_enabled, get_sleep_timeout, get_thinking_enabled, get_turn_tuning,
+    get_voice, get_wake_config, get_wake_word_enabled, save_wake_word_enabled,
+    get_input_device, get_output_device, get_mic_profile,
 )
 from core                      import inputlock, outcome
 from core                      import gemini as _gemini
@@ -737,7 +737,7 @@ class ShavisLive:
         self._wake_enabled     = get_wake_word_enabled()
         self._awake            = not self._wake_enabled
         self._wake_detector: WakeWordDetector | None = None
-        self._wake_sleep_timeout = WAKE_SLEEP_TIMEOUT
+        self._wake_sleep_timeout = get_sleep_timeout()
 
         # Restore the saved push-to-talk preference. Doing it here rather than
         # in __init__ means the hotkey thread only exists once there is a
@@ -753,30 +753,94 @@ class ShavisLive:
         self.ui.on_wake_toggle   = self._ui_wake_toggle   # (enable: bool) -> str
         self.ui.on_wake_manual   = self._ui_wake_manual   # () -> toggle awake/asleep
         self.ui.on_wake_install  = self._ui_wake_install  # () -> (ok, msg)
+        self.ui._win.on_wake_config_changed = self._on_wake_config_changed
+        self.ui._win.wake_telemetry = self._wake_telemetry
 
     # ── Wake word: state machine ─────────────────────────────────────────────
 
     def _wake_state(self) -> dict:
-        # A loaded, running detector is definitively ready; otherwise fall back
-        # to the cheap on-disk model-file check (no Model construction).
-        ready = bool(self._wake_detector and self._wake_detector.ready) or wake_is_ready()
-        return {"enabled": self._wake_enabled, "awake": self._awake, "ready": ready}
+        wcfg = get_wake_config()
+        ready = (bool(self._wake_detector and self._wake_detector.ready)
+                 or wake_is_ready(wcfg["model"], wcfg["custom_model_path"]))
+        st = self._wake_detector.status() if self._wake_detector else {}
+        return {
+            "enabled": self._wake_enabled,
+            "awake": self._awake,
+            "ready": ready,
+            "phrase": st.get("active_phrase") or "Hey Shavis",
+            "model_label": st.get("model_label") or wcfg["model"],
+            "threshold": wcfg["threshold"],
+        }
+
+    def _wake_telemetry(self) -> dict:
+        wcfg = get_wake_config()
+        if self._wake_detector is not None:
+            st = self._wake_detector.status()
+            st["listening_active"] = bool(self._wake_enabled and not self._awake)
+            return st
+        from core.wake_word import resolve_wake_model
+        _, phrase, label = resolve_wake_model(wcfg["model"], wcfg["custom_model_path"])
+        return {
+            "running": False,
+            "ready": wake_is_ready(wcfg["model"], wcfg["custom_model_path"]),
+            "active_phrase": phrase,
+            "model_label": label,
+            "model_choice": wcfg["model"],
+            "threshold": wcfg["threshold"],
+            "wake_agc": wcfg["wake_agc"],
+            "cooldown_sec": wcfg["cooldown_sec"],
+            "last_score": 0.0,
+            "peak_score": 0.0,
+            "frames": 0,
+            "detections": 0,
+            "listening_active": False,
+        }
+
+    def _on_wake_config_changed(self, cfg: dict) -> None:
+        wcfg = cfg or get_wake_config()
+        if self._wake_detector is not None:
+            self._wake_detector.update_config(
+                threshold=wcfg.get("threshold"),
+                wake_agc=wcfg.get("wake_agc"),
+                cooldown_sec=wcfg.get("cooldown_sec"),
+                model_choice=wcfg.get("model"),
+                custom_model_path=wcfg.get("custom_model_path"),
+            )
 
     def _ensure_wake_detector(self) -> bool:
-        """Load the detector once (model loads on first start). Idempotent."""
+        """Load the detector once using saved wake_config. Idempotent."""
+        wcfg = get_wake_config()
         if self._wake_detector is None:
             self._wake_detector = WakeWordDetector(
                 on_detect=self._on_wake_detected,
+                threshold=wcfg["threshold"],
+                model_choice=wcfg["model"],
+                custom_model_path=wcfg["custom_model_path"],
+                wake_agc=wcfg["wake_agc"],
+                cooldown_sec=wcfg["cooldown_sec"],
                 logger=lambda m: print(f"[Wake] {m}"),
                 notify=lambda m: self.ui.write_log(f"SYS: {m}"),
+            )
+        else:
+            self._wake_detector.update_config(
+                threshold=wcfg["threshold"],
+                wake_agc=wcfg["wake_agc"],
+                cooldown_sec=wcfg["cooldown_sec"],
+                model_choice=wcfg["model"],
+                custom_model_path=wcfg["custom_model_path"],
             )
         if not self._wake_detector.ready:
             return self._wake_detector.start()
         return True
 
-    def _on_wake_detected(self) -> None:
-        """Called from the detector thread when 'Hey Shavis' is heard."""
-        self.wake(reason="wake word")
+    def _on_wake_detected(self, score: float | None = None) -> None:
+        """Called from the detector thread when the wake phrase is heard."""
+        phrase = (self._wake_detector.status().get("active_phrase")
+                  if self._wake_detector else "wake word")
+        if score is not None:
+            self.wake(reason=f"wake word '{phrase}' ({score:.2f})")
+        else:
+            self.wake(reason=f"wake word '{phrase}'")
 
     def wake(self, reason: str = "wake word") -> None:
         if self._awake:
@@ -791,10 +855,14 @@ class ShavisLive:
         if not self._awake:
             return
         self._awake = False
+        if self._wake_detector is not None:
+            self._wake_detector.reset()
         self.set_speaking(False)
         self.ui.set_state("SLEEPING")
+        phrase = (self._wake_detector.status().get("active_phrase")
+                  if self._wake_detector else "Hey Shavis")
         hint = (
-            "Say 'Hey Shavis', click WAKE NOW, or type a message."
+            f"Say '{phrase}', click WAKE NOW, or type a message."
             if self._wake_enabled
             else "Click WAKE NOW or type a message to wake me."
         )
@@ -806,12 +874,17 @@ class ShavisLive:
             await asyncio.sleep(5)
             if not self._wake_enabled or not self._awake:
                 continue
+            timeout = get_sleep_timeout()
+            if timeout <= 0.0:
+                continue
             with self._speaking_lock:
                 speaking = self._is_speaking
             if speaking:
                 continue
-            if (time.monotonic() - self._last_user_speech) > self._wake_sleep_timeout:
-                self.sleep(reason="no speech for 2 minutes")
+            if (time.monotonic() - self._last_user_speech) > timeout:
+                mins = int(round(timeout / 60.0))
+                lbl = f"{mins} min" if mins >= 1 else f"{int(timeout)}s"
+                self.sleep(reason=f"no speech for {lbl}")
 
     # ── Wake word: UI callbacks (called from the Qt thread) ──────────────────
 
@@ -819,7 +892,8 @@ class ShavisLive:
         """Enable/disable wake word from the settings UI. Returns a status token:
         'enabled' | 'disabled' | 'need_download'."""
         if enable:
-            if not wake_is_ready():
+            wcfg = get_wake_config()
+            if not wake_is_ready(wcfg["model"], wcfg["custom_model_path"]):
                 return "need_download"
             self._wake_enabled = True
             save_wake_word_enabled(True)
@@ -829,6 +903,8 @@ class ShavisLive:
         else:
             self._wake_enabled = False
             save_wake_word_enabled(False)
+            if self._wake_detector is not None:
+                self._wake_detector.stop()
             self.wake(reason="wake word disabled")
             return "disabled"
 
@@ -1075,6 +1151,8 @@ class ShavisLive:
     def _set_mic_test_pause(self, paused: bool):
         """Pause/resume streaming mic callback while Audio Calibration Studio probes hardware."""
         self._mic_test_paused = bool(paused)
+        if not paused and self._wake_detector is not None:
+            self._wake_detector.reset()
 
     def _on_audio_device_change(self):
         """Microphone or speaker changed. Both streams are opened inside the
@@ -1086,6 +1164,8 @@ class ShavisLive:
             self._mic_proc.reset_state()
         except Exception:
             pass
+        if self._wake_detector is not None:
+            self._wake_detector.reset()
         self.request_reconnect(keep_context=True, reason="audio device")
 
     async def _watch_reconnect(self):
@@ -1631,23 +1711,20 @@ class ShavisLive:
         loop = asyncio.get_event_loop()
 
         def callback(indata, frames, time_info, status):
-            if inputlock.held() or self._mic_test_paused:
+            if inputlock.held() or self._mic_test_paused or self.ui.muted:
                 return
-            proc_pcm = self._mic_proc.process(indata, SEND_SAMPLE_RATE)
 
             # ── Wake-word gate ───────────────────────────────────────────────
-            # While asleep, the mic audio NEVER goes to Gemini (nothing is
-            # streamed, so SHAVIS can't respond to speech not addressed to it and
-            # nothing leaves the machine). Frames are instead handed to the local
-            # detector, which runs its model in ITS OWN thread — the cost here is
-            # only a queue push, so the audio path is never slowed. When wake word
-            # is off (default) or we're awake, this is a single boolean check.
+            # While asleep, feed UNGATED raw mic audio into the wake detector
+            # (so user's chat noise-gate never chops soft 'Hey...' onsets). The
+            # detector runs its own DC/HPF + soft wake-AGC + 1280-sample window.
             if not self._awake:
                 if self._wake_enabled:
                     det = self._wake_detector
                     if det is not None:
-                        det.feed(proc_pcm)
+                        det.feed(indata)
                 return
+            proc_pcm = self._mic_proc.process(indata, SEND_SAMPLE_RATE)
             with self._speaking_lock:
                 shavis_speaking = self._is_speaking
 
@@ -2601,7 +2678,9 @@ class ShavisLive:
                         self._ensure_wake_detector()
                         self._awake = False
                         self.ui.set_state("SLEEPING")
-                        self.ui.write_log("SYS: SHAVIS online — sleeping. Say 'Hey Shavis' to wake me.")
+                        phrase = (self._wake_detector.status().get("active_phrase")
+                                  if self._wake_detector else "Hey Shavis")
+                        self.ui.write_log(f"SYS: SHAVIS online — sleeping. Say '{phrase}' to wake me.")
                     else:
                         self._awake = True
                         if self._wake_enabled:
