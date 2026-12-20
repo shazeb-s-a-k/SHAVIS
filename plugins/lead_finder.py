@@ -17,8 +17,11 @@ from pathlib import Path
 import requests
 from bs4 import BeautifulSoup
 
-LEADS_JSON = Path(__file__).resolve().parent / "leads_data.json"
-LEADS_CSV  = Path(__file__).resolve().parent / "leads_export.csv"
+from core.paths import ensure_migrated, plugin_data
+
+ensure_migrated()
+LEADS_JSON = plugin_data("leads_data.json")
+LEADS_CSV  = plugin_data("leads_export.csv")
 
 PLUGIN = {
     "name": "lead_finder",
@@ -186,7 +189,7 @@ def _query_overpass(query: str, location: str, limit: int = 12) -> list[dict]:
                 ov = requests.post(
                     endpoint,
                     data={"data": overpass_q},
-                    timeout=14,
+                    timeout=7,
                     headers={"User-Agent": "SHAVIS-LeadFinder/1.0"},
                 )
                 if ov.status_code == 200:
@@ -227,24 +230,22 @@ def _query_overpass(query: str, location: str, limit: int = 12) -> list[dict]:
 def _query_web_leads(query: str, location: str, limit: int = 10) -> list[dict]:
     leads = []
     try:
-        from ddgs import DDGS
+        from actions.web_search import search_results
         hits = []
-        with DDGS() as ddgs:
-            for q in (f"{query} in {location} phone contact", f"{query} {location} official website phone"):
-                try:
-                    for r in ddgs.text(q, max_results=6):
-                        hits.append(r)
-                except Exception:
-                    pass
+        for q in (f"{query} in {location} phone contact", f"{query} {location} official website phone"):
+            try:
+                hits.extend(search_results(q, max_results=6))
+            except Exception:
+                pass
 
         seen_urls = set()
         for r in hits:
             title = (r.get("title") or "").split("|")[0].split("-")[0].strip()
-            href = (r.get("href") or "").strip()
+            href = (r.get("url") or "").strip()
             if not href or href in seen_urls:
                 continue
             seen_urls.add(href)
-            snippet = r.get("body") or ""
+            snippet = r.get("snippet") or ""
             phones = [_clean_phone(m) for m in _PHONE_RE.findall(snippet)]
             phones = [p for p in phones if p]
             emails = [e for e in _EMAIL_RE.findall(snippet) if not e.endswith((".png", ".jpg"))]

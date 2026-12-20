@@ -28,7 +28,11 @@ def _get_os() -> str:
 
 
 def _scripts_dir() -> Path:
-    d = Path.home() / ".jarvis" / "reminders"
+    try:
+        from core.paths import data
+        d = data("reminders")
+    except Exception:
+        d = Path.home() / ".shavis" / "reminders"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -146,9 +150,13 @@ except Exception:
 def _schedule_windows(target_dt: datetime, task_name: str,
                       script_path: Path, message: str) -> str:
     python_exe = Path(sys.executable)
-    pythonw = python_exe.parent / "pythonw.exe"
-    if pythonw.exists():
-        python_exe = pythonw
+    if getattr(sys, "frozen", False):
+        exec_args = f'--run-script "{script_path}"'
+    else:
+        pythonw = python_exe.parent / "pythonw.exe"
+        if pythonw.exists():
+            python_exe = pythonw
+        exec_args = f'"{script_path}"'
 
     xml_path = _scripts_dir() / f"{task_name}.xml"
     xml_content = (
@@ -161,7 +169,7 @@ def _schedule_windows(target_dt: datetime, task_name: str,
         '  </TimeTrigger></Triggers>\n'
         '  <Actions><Exec>\n'
         f'    <Command>{python_exe}</Command>\n'
-        f'    <Arguments>"{script_path}"</Arguments>\n'
+        f'    <Arguments>{exec_args}</Arguments>\n'
         '  </Exec></Actions>\n'
         '  <Settings>\n'
         '    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\n'

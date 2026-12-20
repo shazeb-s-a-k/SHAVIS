@@ -20,7 +20,10 @@ from core.si_theme import (
     animate_window_fade_in, apply_window_branding, build_plugin_stylesheet, derive_palette,
 )
 
-STATE_FILE = Path(__file__).resolve().parent / "focus_state.json"
+from core.paths import ensure_migrated, plugin_data
+
+ensure_migrated()
+STATE_FILE = plugin_data("focus_state.json")
 
 
 class FocusHUD(QWidget):

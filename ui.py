@@ -2625,7 +2625,7 @@ class CommandPaletteOverlay(QWidget):
 class PluginManagerOverlay(QWidget):
     """Floating overlay — scrollable plugin list with per-plugin ON/OFF toggles."""
 
-    _OW = 470
+    _OW = 610
 
     def __init__(self, plugins: list[dict], parent=None):
         super().__init__(parent)
@@ -3007,7 +3007,7 @@ class OtaUpdateOverlay(_HudOverlay):
 class AboutOverlay(_HudOverlay):
     """Professional About & Creator profile card with clickable social/repo links."""
 
-    _OW = 470
+    _OW = 610
 
     def __init__(self, on_check_updates=None, parent=None):
         super().__init__(parent)
@@ -3080,6 +3080,7 @@ class AboutOverlay(_HudOverlay):
         links_row.setSpacing(8)
         for label, url in (
             ("GitHub · shazeb-s-a-k", "https://github.com/shazeb-s-a-k"),
+            ("LinkedIn · shazeb-anwar-khan", "https://www.linkedin.com/in/shazeb-anwar-khan"),
             ("Instagram · @shazeb_s_a_k", "https://www.instagram.com/shazeb_s_a_k/"),
         ):
             b = QPushButton(label)
@@ -3089,7 +3090,7 @@ class AboutOverlay(_HudOverlay):
             b.setStyleSheet(f"""
                 QPushButton {{
                     background: {C.PANEL2}; color: {C.PRI};
-                    border: 1px solid {C.BORDER_B}; border-radius: 7px; padding: 0 12px;
+                    border: 1px solid {C.BORDER_B}; border-radius: 7px; padding: 0 10px;
                 }}
                 QPushButton:hover {{ background: {C.PRI_GHO}; color: {C.WHITE}; border-color: {C.PRI}; }}
             """)
@@ -3298,7 +3299,7 @@ class AudioDeviceOverlay(_HudOverlay):
     picked = pyqtSignal()
     dsp_changed = pyqtSignal(dict)
     test_pause_changed = pyqtSignal(bool)
-    _OW = 540
+    _OW = 610
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -3764,7 +3765,7 @@ class WakeConfigOverlay(_HudOverlay):
 
     config_saved = pyqtSignal(dict)
     test_pause_changed = pyqtSignal(bool)
-    _OW = 540
+    _OW = 610
 
     def __init__(self, telemetry_cb=None, parent=None):
         super().__init__(parent)
@@ -8602,7 +8603,7 @@ class MainWindow(QMainWindow):
         })
         actions.append({
             "title": "ℹ About SHAVIS & Creator",
-            "desc": "Shazeb Anwar Khan · GitHub & Instagram (@shazeb_s_a_k) · Build info",
+            "desc": "Shazeb Anwar Khan · GitHub, LinkedIn & Instagram (@shazeb_s_a_k) · Build info",
             "cat": "ABOUT",
             "callback": self._open_about,
         })

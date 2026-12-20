@@ -11,7 +11,10 @@ import time
 import subprocess
 from pathlib import Path
 
-STATE_FILE = Path(__file__).resolve().parent / "focus_state.json"
+from core.paths import ensure_migrated, plugin_data
+
+ensure_migrated()
+STATE_FILE = plugin_data("focus_state.json")
 
 PLUGIN = {
     "name": "focus_mode",

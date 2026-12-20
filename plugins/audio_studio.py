@@ -31,30 +31,64 @@ PLUGIN = {
     },
 }
 
-def _set_volume_windows(pct: int):
-    """Sets master volume on Windows using PowerShell audio endpoint volume."""
+def _set_volume_windows(pct: int) -> bool:
+    """Sets master volume on Windows via computer_settings / pycaw EndpointVolume."""
+    pct = max(0, min(100, pct))
     try:
-        pct = max(0, min(100, pct))
-        # PowerShell script using SoundVolumeView or direct endpoint if possible
-        ps_cmd = f"""
-        $obj = New-Object -ComObject WScript.Shell
-        # Send volume mute/adjust keys or nircmd if present
-        """
-        # Alternatively via pycaw if installed
-        try:
-            from ctypes import cast, POINTER
-            from comtypes import CLSCTX_ALL
-            from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
-            devices = AudioUtilities.GetSpeakers()
-            interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-            volume = cast(interface, POINTER(IAudioEndpointVolume))
-            volume.SetMasterVolumeLevelScalar(pct / 100.0, None)
-            return True
-        except Exception:
-            pass
+        import comtypes
+        comtypes.CoInitialize()
     except Exception:
         pass
-    return False
+    try:
+        from actions.computer_settings import _win_endpoint_volume
+        _win_endpoint_volume().SetMasterVolumeLevelScalar(pct / 100.0, None)
+        return True
+    except Exception:
+        pass
+    try:
+        from ctypes import cast, POINTER
+        from comtypes import CLSCTX_ALL
+        from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+        speakers = AudioUtilities.GetSpeakers()
+        ep = getattr(speakers, "EndpointVolume", None)
+        if ep is not None:
+            ep.SetMasterVolumeLevelScalar(pct / 100.0, None)
+            return True
+        dev = getattr(speakers, "_dev", speakers)
+        interface = dev.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+        cast(interface, POINTER(IAudioEndpointVolume)).SetMasterVolumeLevelScalar(pct / 100.0, None)
+        return True
+    except Exception:
+        return False
+
+
+def _set_mute_windows(muted: bool) -> bool:
+    try:
+        import comtypes
+        comtypes.CoInitialize()
+    except Exception:
+        pass
+    try:
+        from actions.computer_settings import _win_endpoint_volume
+        _win_endpoint_volume().SetMute(1 if muted else 0, None)
+        return True
+    except Exception:
+        pass
+    try:
+        from ctypes import cast, POINTER
+        from comtypes import CLSCTX_ALL
+        from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+        speakers = AudioUtilities.GetSpeakers()
+        ep = getattr(speakers, "EndpointVolume", None)
+        if ep is not None:
+            ep.SetMute(1 if muted else 0, None)
+            return True
+        dev = getattr(speakers, "_dev", speakers)
+        interface = dev.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+        cast(interface, POINTER(IAudioEndpointVolume)).SetMute(1 if muted else 0, None)
+        return True
+    except Exception:
+        return False
 
 def _list_devices() -> list[str]:
     devices = []
@@ -88,30 +122,12 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
             return f"Failed to set volume: {e}"
 
     elif action == "mute":
-        try:
-            from ctypes import cast, POINTER
-            from comtypes import CLSCTX_ALL
-            from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
-            devices = AudioUtilities.GetSpeakers()
-            interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-            volume = cast(interface, POINTER(IAudioEndpointVolume))
-            volume.SetMute(1, None)
-            return "Master audio muted."
-        except Exception:
-            return "Audio mute toggled."
+        ok = _set_mute_windows(True)
+        return "Master audio muted." if ok else "Could not mute master audio on this device."
 
     elif action == "unmute":
-        try:
-            from ctypes import cast, POINTER
-            from comtypes import CLSCTX_ALL
-            from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
-            devices = AudioUtilities.GetSpeakers()
-            interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-            volume = cast(interface, POINTER(IAudioEndpointVolume))
-            volume.SetMute(0, None)
-            return "Master audio unmuted."
-        except Exception:
-            return "Audio unmuted."
+        ok = _set_mute_windows(False)
+        return "Master audio unmuted." if ok else "Could not unmute master audio on this device."
 
     else:
         # list devices

@@ -76,6 +76,13 @@ for _stream in ("stdout", "stderr"):
     except Exception:
         pass          # pythonw / redirected pipes / anything exotic — never fatal
 
+# Ensure urllib/HTTPS uses certifi bundled roots alongside the Windows store
+try:
+    from core import tls as _core_tls
+    _core_tls.install()
+except Exception:
+    pass
+
 # ─────────────────────────────────────────────────────────────────────────────
 
 import asyncio
@@ -362,6 +369,11 @@ def _load_system_prompt() -> str:
         )
 
 _CTRL_RE = re.compile(r"<ctrl\d+>", re.IGNORECASE)
+_INTERNAL_TAG_RE = re.compile(
+    r"\[(?:TOOL_STARTING|VISION_ACTIVE|CONFIRMATION_PENDING|BRIEFING|STARTUP_BRIEFING|"
+    r"FOLDER_UPLOADED|DEV_AGENT_DONE|SYSTEM_ALERT|PROACTIVE_CHECK|MONITOR_ALERT)\]\s*",
+    re.IGNORECASE,
+)
 
 # Transcript chunks shorter than this may legitimately repeat ("evet, evet"),
 # so only longer ones are treated as duplicates.
@@ -381,6 +393,7 @@ def _is_repeat_chunk(txt: str, buf: list) -> bool:
 
 def _clean_transcript(text: str) -> str:    
     text = _CTRL_RE.sub("", text)
+    text = _INTERNAL_TAG_RE.sub("", text)
     text = re.sub(r"[\x00-\x08\x0b-\x1f]", "", text)
     return text.strip()
 
@@ -1648,13 +1661,15 @@ class ShavisLive:
                         "response": None, "session_memory": None}
                 r = await loop.run_in_executor(None, lambda: self._action_registry.run(name, args, _ctx))
                 result = r or "Done."
-                if (name == "web_search" and r
-                        and not r.startswith("No results")
-                        and not r.startswith("Search failed")):
-                    _mode  = args.get("mode", "search")
-                    _query = args.get("query") or ", ".join(args.get("items", []))
-                    _label = f"{_mode.upper()} — {_query[:38]}" if _query else _mode.upper()
-                    self.ui.show_content(_label, outcome.unwrap(r))
+                if name == "web_search" and r:
+                    _unwrapped = outcome.unwrap(r).strip()
+                    if _unwrapped and not _unwrapped.startswith(
+                        ("No news found", "No results found", "Search failed", "Please provide")
+                    ):
+                        _mode  = args.get("mode", "search")
+                        _query = args.get("query") or ", ".join(args.get("items", []))
+                        _label = f"{_mode.upper()} — {_query[:38]}" if _query else _mode.upper()
+                        self.ui.show_content(_label, _unwrapped)
 
             else:
                 if self._plugin_registry.has(name):

@@ -29,7 +29,7 @@ PLUGIN = {
 
 def _ocr_screen_windows() -> str:
     """Uses Windows 10/11 built-in Windows.Media.Ocr engine via PowerShell for 100% native zero-dependency OCR."""
-    ps_script = """
+    ps_script = f"""
     Add-Type -AssemblyName System.Drawing
     Add-Type -AssemblyName System.Windows.Forms
 
@@ -38,39 +38,44 @@ def _ocr_screen_windows() -> str:
     $gfx = [System.Drawing.Graphics]::FromImage($bmp)
     $gfx.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
 
-    $tempPath = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "shavis_ocr.png")
+    $tempPath = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "shavis_ocr_{os.getpid()}.png")
     $bmp.Save($tempPath, [System.Drawing.Imaging.ImageFormat]::Png)
     $gfx.Dispose()
     $bmp.Dispose()
 
-    # Use Windows OCR namespace if available
-    try {
+    try {{
         [Windows.Globalization.Language, Windows.Foundation, ContentType=WindowsRuntime] | Out-Null
         [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime] | Out-Null
         [Windows.Graphics.Imaging.BitmapDecoder, Windows.Foundation, ContentType=WindowsRuntime] | Out-Null
         [Windows.Storage.StorageFile, Windows.Foundation, ContentType=WindowsRuntime] | Out-Null
 
-        $fileTask = [Windows.Storage.StorageFile]::GetFileFromPathAsync($tempPath)
-        $file = $fileTask.GetAwaiter().GetResult()
-        $streamTask = $file.OpenAsync([Windows.Storage.FileAccessMode]::Read)
-        $stream = $streamTask.GetAwaiter().GetResult()
-
-        $decoderTask = [Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)
-        $decoder = $decoderTask.GetAwaiter().GetResult()
-        $bitmapTask = $decoder.GetSoftwareBitmapAsync()
-        $softwareBmp = $bitmapTask.GetAwaiter().GetResult()
+        $file = ([Windows.Storage.StorageFile]::GetFileFromPathAsync($tempPath)).GetAwaiter().GetResult()
+        $stream = ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)).GetAwaiter().GetResult()
+        $decoder = ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)).GetAwaiter().GetResult()
+        $softwareBmp = ($decoder.GetSoftwareBitmapAsync()).GetAwaiter().GetResult()
 
         $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
-        $ocrResultTask = $engine.RecognizeAsync($softwareBmp)
-        $ocrResult = $ocrResultTask.GetAwaiter().GetResult()
-
-        $ocrResult.Text
-    } catch {
-        "Screen captured. Ready for neural analysis."
-    }
+        if ($null -eq $engine) {{
+            $lang = New-Object Windows.Globalization.Language("en-US")
+            $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lang)
+        }}
+        if ($null -ne $engine) {{
+            $ocrResult = ($engine.RecognizeAsync($softwareBmp)).GetAwaiter().GetResult()
+            $ocrResult.Text
+        }}
+    }} catch {{
+        ""
+    }} finally {{
+        if (Test-Path $tempPath) {{ Remove-Item $tempPath -Force -ErrorAction SilentlyContinue }}
+    }}
     """
     try:
-        res = subprocess.run(["powershell", "-NoProfile", "-Command", ps_script], capture_output=True, text=True, timeout=10)
+        cnw = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_script],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=12, **cnw
+        )
         return res.stdout.strip()
     except Exception:
         return ""

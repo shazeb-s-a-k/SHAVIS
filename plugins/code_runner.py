@@ -3,8 +3,10 @@ Sandboxed Code Runner & Script Execution Engine for SHAVIS.
 Runs short Python code snippets, math formulas, and data transforms safely.
 """
 
+import os
 import sys
 import subprocess
+import tempfile
 import time
 
 PLUGIN = {
@@ -26,21 +28,36 @@ PLUGIN = {
     },
 }
 
+_CNW = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+
+
 def run(parameters: dict, player=None, session_memory=None) -> str:
     code = parameters.get("code", "").strip()
     if not code:
         return "Sir, please provide the code snippet you would like me to execute."
 
     if player:
-        player.write_log(f"CODE: Spawning isolated Python execution sandbox...")
+        player.write_log("CODE: Spawning isolated Python execution sandbox...")
 
     t0 = time.time()
+    tmp_path = None
     try:
+        if getattr(sys, "frozen", False):
+            fd, tmp_path = tempfile.mkstemp(prefix="shavis_code_", suffix=".py")
+            with os.fdopen(fd, "w", encoding="utf-8") as fp:
+                fp.write(code)
+            cmd = [sys.executable, "--run-script", tmp_path]
+        else:
+            cmd = [sys.executable, "-c", code]
+
         proc = subprocess.run(
-            [sys.executable, "-c", code],
+            cmd,
             capture_output=True,
             text=True,
-            timeout=8
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            **_CNW,
         )
         elapsed = (time.time() - t0) * 1000
 
@@ -53,9 +70,15 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
             msg = f"Output ({elapsed:.1f}ms):\n{out or '(Code executed cleanly with no output)'}"
 
     except subprocess.TimeoutExpired:
-        msg = "Execution timed out (exceeded 8 second safety threshold)."
+        msg = "Execution timed out (exceeded 10 second safety threshold)."
     except Exception as e:
         msg = f"Execution error: {e}"
+    finally:
+        if tmp_path:
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
 
     if player:
         player.write_log(f"SHAVIS: {msg}")

@@ -11,7 +11,10 @@ import shutil
 import subprocess
 from pathlib import Path
 
-MACROS_FILE = Path(__file__).resolve().parent / "macros.json"
+from core.paths import ensure_migrated, plugin_data
+
+ensure_migrated()
+MACROS_FILE = plugin_data("macros.json")
 
 PLUGIN = {
     "name": "quick_automation",
@@ -57,10 +60,12 @@ def _clean_desktop() -> tuple[int, str]:
 def _enable_dev_mode():
     """Launches development environment."""
     if os.name == 'nt':
-        try:
-            subprocess.Popen(["code", "."], shell=True)
-        except Exception:
-            pass
+        exe = shutil.which("code") or shutil.which("code.cmd")
+        if exe:
+            try:
+                subprocess.Popen([exe, "."], creationflags=subprocess.CREATE_NO_WINDOW)
+            except Exception:
+                pass
 
 def run(parameters: dict, player=None, session_memory=None) -> str:
     routine = (parameters.get("routine") or "dev_mode").lower().strip()
@@ -102,7 +107,12 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
         return msg
 
     elif routine in ("night", "night_mode"):
-        msg = "Night Mode active: Ambient quiet profile set, sound muted to 20%."
+        try:
+            from actions.computer_settings import volume_set
+            volume_set(20)
+        except Exception:
+            pass
+        msg = "Night Mode active: Quiet profile applied and master volume lowered to 20%."
         if player:
             player.write_log(f"SHAVIS: {msg}")
         return msg

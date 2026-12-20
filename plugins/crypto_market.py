@@ -46,12 +46,33 @@ _CRYPTO_MAP = {
 }
 
 def _fetch_crypto_price(coin_id: str, currency: str = "usd") -> dict:
+    ctx = None
+    try:
+        from core import tls
+        ctx = tls.context()
+    except Exception:
+        pass
     url = f"https://api.coingecko.com/api/v3/simple/price?ids={coin_id}&vs_currencies={currency}&include_24hr_change=true"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with urllib.request.urlopen(req, timeout=5, context=ctx) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            return data.get(coin_id, {})
+            if data.get(coin_id):
+                return data[coin_id]
+    except Exception:
+        pass
+
+    # Fallback to Coinbase public spot API if CoinGecko rate-limits (HTTP 429)
+    rev_sym = {
+        "bitcoin": "BTC", "ethereum": "ETH", "solana": "SOL",
+        "dogecoin": "DOGE", "ripple": "XRP", "cardano": "ADA",
+    }.get(coin_id, coin_id.upper())
+    try:
+        cb_url = f"https://api.coinbase.com/v2/prices/{rev_sym}-{currency.upper()}/spot"
+        req2 = urllib.request.Request(cb_url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req2, timeout=5, context=ctx) as resp:
+            amt = float(json.loads(resp.read().decode("utf-8"))["data"]["amount"])
+            return {currency: amt, f"{currency}_24h_change": 0.0}
     except Exception:
         return {}
 

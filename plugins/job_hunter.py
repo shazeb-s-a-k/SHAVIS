@@ -12,7 +12,10 @@ from pathlib import Path
 
 import requests
 
-SAVED_FILE = Path(__file__).resolve().parent / "jobs_saved.json"
+from core.paths import ensure_migrated, plugin_data
+
+ensure_migrated()
+SAVED_FILE = plugin_data("jobs_saved.json")
 
 PLUGIN = {
     "name": "job_hunter",
@@ -127,23 +130,22 @@ def _search_arbeitnow(query: str, location: str, limit: int = 6) -> list[dict]:
 def _search_ddg_jobs(query: str, location: str, limit: int = 8) -> list[dict]:
     out = []
     try:
-        from ddgs import DDGS
+        from actions.web_search import search_results
         q = f"{query} jobs {location}".strip()
-        with DDGS() as ddgs:
-            for r in ddgs.text(q, max_results=limit):
-                title = (r.get("title") or "").strip()
-                href = (r.get("href") or "").strip()
-                body = (r.get("body") or "").strip()
-                if title and href:
-                    out.append({
-                        "title": title[:90],
-                        "company": re.sub(r"^https?://(www\.)?", "", href).split("/")[0],
-                        "location": location or "Web",
-                        "salary": "",
-                        "url": href,
-                        "snippet": body[:140],
-                        "source": "Web Search",
-                    })
+        for r in search_results(q, max_results=limit):
+            title = (r.get("title") or "").strip()
+            href = (r.get("url") or "").strip()
+            body = (r.get("snippet") or "").strip()
+            if title and href:
+                out.append({
+                    "title": title[:90],
+                    "company": re.sub(r"^https?://(www\.)?", "", href).split("/")[0],
+                    "location": location or "Web",
+                    "salary": "",
+                    "url": href,
+                    "snippet": body[:140],
+                    "source": "Web Search",
+                })
     except Exception:
         pass
     return out

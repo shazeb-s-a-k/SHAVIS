@@ -1,8 +1,12 @@
 #web_search.py
+import html
 import json
+import re
 import sys
 import threading
 import time
+import urllib.parse
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 # ── Gemini grounding quota circuit breaker ────────────────────────────────────
@@ -43,7 +47,7 @@ def _log_gemini_failure(context: str, exc: Exception) -> None:
     """Log a Gemini failure — silently when it is just the expected cooldown."""
     if isinstance(exc, _QuotaCooldown):
         return          # announced once when the breaker tripped; not a warning
-    print(f"[WebSearch] \u26a0\ufe0f {context} failed ({exc}) — using DDG instead")
+    print(f"[WebSearch] WARN: {context} failed ({exc}) — using web fallback instead")
 
 
 def _run_bounded(fn, timeout: float, label: str = "task"):
@@ -120,11 +124,176 @@ def _get_ddgs():
     except ImportError:
         from duckduckgo_search import DDGS
         print(
-            "[WebSearch] ⚠️ Using the deprecated 'duckduckgo-search' package — "
-            "DuckDuckGo blocks its endpoints, so every search will come back "
-            "empty.  Fix with:  pip install -U ddgs"
+            "[WebSearch] WARN: Using deprecated 'duckduckgo-search' package — "
+            "fix with: pip install -U ddgs"
         )
         return DDGS
+
+
+_HTTP_HDR = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    ),
+    "Accept-Language": "en-US,en;q=0.9",
+}
+
+_GENERIC_NEWS_PHRASES = {
+    "", "news", "latest news", "world news", "world news today", "top news",
+    "top world news", "top world news today", "international news",
+    "latest international news", "latest international news headlines",
+    "international news headlines", "breaking news", "today news",
+    "todays news", "today's news", "current news", "headlines",
+    "top headlines", "global news", "aaj ki news", "taza khabar",
+}
+
+
+def _strip_html(raw: str) -> str:
+    txt = html.unescape(raw or "")
+    txt = re.sub(r"<[^>]+>", " ", txt)
+    return re.sub(r"\s+", " ", txt).strip()
+
+
+def _parse_rss_xml(xml_bytes: bytes, default_source: str = "", max_results: int = 8) -> list[dict]:
+    items_out: list[dict] = []
+    try:
+        root = ET.fromstring(xml_bytes)
+    except Exception:
+        return []
+    for item in root.findall(".//item"):
+        title = _strip_html(item.findtext("title") or "")
+        if not title:
+            continue
+        link = (item.findtext("link") or "").strip()
+        desc = _strip_html(item.findtext("description") or "")
+        pub = (item.findtext("pubDate") or "").strip()
+        src_el = item.find("source")
+        source = (src_el.text.strip() if src_el is not None and src_el.text else "") or default_source
+        # Google News RSS often appends " - Publisher" to titles; strip duplicate suffix if source matches
+        if source and title.endswith(f" - {source}"):
+            title = title[: -len(f" - {source}")].strip()
+        items_out.append({
+            "title": title,
+            "snippet": desc if desc and desc != title else (f"Published {pub}" if pub else ""),
+            "url": link,
+            "source": source,
+        })
+        if len(items_out) >= max_results:
+            break
+    return items_out
+
+
+def _rss_news(query: str, max_results: int = 8, region: str = "", language: str = "") -> list[dict]:
+    """Fetch fast, reliable headlines from Google News RSS, BBC World RSS, and Bing News RSS."""
+    try:
+        import requests
+    except ImportError:
+        return []
+
+    q_clean = re.sub(r"\s+", " ", (query or "").strip())
+    q_norm = re.sub(r"[^a-z0-9\s']", "", q_clean.lower()).strip()
+    is_generic = q_norm in _GENERIC_NEWS_PHRASES or (
+        "international" in q_norm and "headline" in q_norm and len(q_norm.split()) <= 5
+    )
+
+    gl = (region or "US").upper()[:2] or "US"
+    hl_lang = (language or "en").lower()[:2] or "en"
+    hl = f"{hl_lang}-{gl}" if gl else hl_lang
+    ceid = f"{gl}:{hl_lang}"
+
+    feeds: list[tuple[str, str]] = []
+    if is_generic:
+        feeds.append((f"https://news.google.com/rss?hl={hl}&gl={gl}&ceid={ceid}", "Google News"))
+        feeds.append(("https://feeds.bbci.co.uk/news/world/rss.xml", "BBC World"))
+    else:
+        enc_q = urllib.parse.quote_plus(q_clean)
+        feeds.append((f"https://news.google.com/rss/search?q={enc_q}&hl={hl}&gl={gl}&ceid={ceid}", "Google News"))
+        feeds.append((f"https://www.bing.com/news/search?q={enc_q}&format=rss", "Bing News"))
+
+    seen_titles: set[str] = set()
+    articles: list[dict] = []
+    for url, default_src in feeds:
+        try:
+            r = requests.get(url, headers=_HTTP_HDR, timeout=6)
+            if r.status_code != 200 or not r.content:
+                continue
+            for art in _parse_rss_xml(r.content, default_source=default_src, max_results=max_results):
+                key = art["title"].lower()
+                if key in seen_titles:
+                    continue
+                seen_titles.add(key)
+                articles.append(art)
+                if len(articles) >= max_results:
+                    return articles
+        except Exception as e:
+            print(f"[WebSearch] WARN: RSS fetch failed ({default_src}): {e}")
+    return articles
+
+
+def _fallback_web_api_search(query: str, max_results: int = 6) -> list[dict]:
+    """Lightweight web lookup via DuckDuckGo Instant Answer + Wikipedia Search + Bing/Google News RSS."""
+    try:
+        import requests
+    except ImportError:
+        return []
+
+    results: list[dict] = []
+    enc = urllib.parse.quote_plus(query)
+
+    # 1. DuckDuckGo Instant Answer JSON API
+    try:
+        r = requests.get(
+            f"https://api.duckduckgo.com/?q={enc}&format=json&no_html=1&skip_disambig=1",
+            headers=_HTTP_HDR, timeout=5,
+        )
+        if r.status_code == 200:
+            data = r.json()
+            abstract = (data.get("AbstractText") or "").strip()
+            abs_url = (data.get("AbstractURL") or "").strip()
+            heading = (data.get("Heading") or query).strip()
+            if abstract:
+                results.append({"title": heading, "snippet": abstract, "url": abs_url or "https://duckduckgo.com"})
+            for rel in data.get("RelatedTopics") or []:
+                if isinstance(rel, dict) and rel.get("Text") and rel.get("FirstURL"):
+                    results.append({
+                        "title": rel["Text"].split(" - ")[0][:90],
+                        "snippet": rel["Text"][:220],
+                        "url": rel["FirstURL"],
+                    })
+                if len(results) >= max_results:
+                    break
+    except Exception:
+        pass
+
+    # 2. Wikipedia OpenSearch / Query API
+    if len(results) < max_results:
+        try:
+            r = requests.get(
+                "https://en.wikipedia.org/w/api.php",
+                params={"action": "query", "list": "search", "srsearch": query, "srlimit": max_results, "format": "json"},
+                headers=_HTTP_HDR, timeout=5,
+            )
+            if r.status_code == 200:
+                for hit in (r.json().get("query", {}).get("search") or []):
+                    title = hit.get("title", "")
+                    snip = _strip_html(hit.get("snippet", ""))
+                    if title:
+                        results.append({
+                            "title": f"{title} - Wikipedia",
+                            "snippet": snip,
+                            "url": f"https://en.wikipedia.org/wiki/{urllib.parse.quote(title.replace(' ', '_'))}",
+                        })
+                    if len(results) >= max_results:
+                        break
+        except Exception:
+            pass
+
+    # 3. Google/Bing News RSS (for recent events / releases / live topics)
+    if len(results) < 3:
+        for art in _rss_news(query, max_results=max_results - len(results)):
+            results.append({"title": art["title"], "snippet": art.get("snippet", ""), "url": art.get("url", "")})
+
+    return results[:max_results]
 
 
 def _ddg_search(query: str, max_results: int = 6) -> list[dict]:
@@ -139,17 +308,22 @@ def _ddg_search(query: str, max_results: int = 6) -> list[dict]:
                     "url":     r.get("href",   ""),
                 })
     except Exception as e:
-        print(f"[WebSearch] ⚠️ DDG text() failed: {e}")
+        print(f"[WebSearch] WARN: DDG text() failed ({e}) — trying fallback web APIs")
+    if not results:
+        results = _fallback_web_api_search(query, max_results=max_results)
     return results
 
 
-def _ddg_news(query: str, max_results: int = 8) -> list[dict]:
-    """DDG news search — returns actual articles, not website homepages."""
+def _ddg_news(query: str, max_results: int = 8, region: str = "", language: str = "") -> list[dict]:
+    """News search: fast RSS feeds first (Google News, BBC, Bing News), then DDG news/text fallback."""
+    results = _rss_news(query, max_results=max_results, region=region, language=language)
+    if results:
+        return results
+
     DDGS = _get_ddgs()
-    results = []
     try:
         with DDGS() as ddgs:
-            for r in ddgs.news(query, max_results=max_results):
+            for r in ddgs.news(query or "world news", max_results=max_results):
                 results.append({
                     "title":   r.get("title",  ""),
                     "snippet": r.get("body",   ""),
@@ -157,11 +331,9 @@ def _ddg_news(query: str, max_results: int = 8) -> list[dict]:
                     "source":  r.get("source", ""),
                 })
     except Exception as e:
-        print(f"[WebSearch] ⚠️ DDG news() failed ({e}) — falling back to text search")
-    # Also covers the legacy-package case, where news() returns an empty list
-    # instead of raising.
+        print(f"[WebSearch] WARN: DDG news() failed ({e}) — falling back to text search")
     if not results:
-        results = _ddg_search(query, max_results=max_results)
+        results = _ddg_search(query or "world news", max_results=max_results)
     return results
 
 
@@ -176,7 +348,7 @@ def _ddg_images(query: str, max_results: int = 12) -> list[dict]:
                                 "url": r.get("url", ""), "source": r.get("source", ""),
                                 "image": r.get("image", "")})
     except Exception as e:
-        print(f"[WebSearch] ⚠️ DDG images() failed: {e}")
+        print(f"[WebSearch] WARN: DDG images() failed: {e}")
     return out
 
 
@@ -194,7 +366,7 @@ def search_results(query: str, max_results: int = 6, region: str = "") -> list[d
 def news_results(query: str, max_results: int = 8, region: str = "", language: str = "") -> list[dict]:
     """[{title, snippet, url, source}] of news articles (a web search when
     there is no news for it)."""
-    return _ddg_news(query, max_results=max_results)
+    return _ddg_news(query, max_results=max_results, region=region, language=language)
 
 
 def image_results(query: str, max_results: int = 12) -> list[dict]:
@@ -289,31 +461,24 @@ def _search(query: str) -> str:
 
 def _news(query: str) -> str:
     """
-    DDG first, Gemini as backup.
+    Fast RSS & DDG news first, Gemini grounded search as backup.
 
-    The old version raced both backends in parallel and kept the first answer.
-    That burned one google_search grounding call on *every* news request —
-    including the startup briefing — even when DDG had already won the race.
-    Grounding has a small quota, so it ran dry after a handful of launches and
-    then 429'd for everything else (research/compare), which are the modes that
-    actually need a synthesised answer.
-
-    DDG news returns in well under a second and gives raw headlines, which is
-    exactly what the briefing wants, so it goes first and Gemini is only touched
-    when DDG comes back empty.
+    Uses Google News RSS / BBC World RSS / Bing News RSS first (fast, structured,
+    never throttled like DDG scrapers), falls back to DDG news/text, and only
+    touches Gemini grounding quota if web feeds return empty.
     """
     gemini_query = f"latest news today: {query}" if query else "top world news today"
     ddg_query    = query if query else "world news today"
 
-    def _ddg_attempt() -> str:
+    def _fast_news_attempt() -> str:
         return _format_news(ddg_query, _ddg_news(ddg_query, max_results=8))
 
-    text = _run_bounded(_ddg_attempt, timeout=5.0, label="DDG news")
+    text = _run_bounded(_fast_news_attempt, timeout=10.0, label="RSS/DDG news")
     if text and len(text) > 60 and not text.startswith("No news found"):
         return text
 
     text = _run_bounded(
-        lambda: _gemini_search(gemini_query), timeout=6.0, label="Gemini news"
+        lambda: _gemini_search(gemini_query), timeout=10.0, label="Gemini news"
     )
     if text and len(text) > 60:
         return text
@@ -403,7 +568,7 @@ def web_search(
     if player:
         print(f"[WebSearch] {mode}: {query or ', '.join(items)}")  # terminal
 
-    print(f"[WebSearch] 🔍 mode={mode!r}  query={query!r}")
+    print(f"[WebSearch] mode={mode!r}  query={query!r}")
 
     try:
         if mode == "compare" and items:
@@ -418,7 +583,7 @@ def web_search(
             found = _search(query)
 
     except Exception as e:
-        print(f"[WebSearch] ❌ All backends failed: {e}")
+        print(f"[WebSearch] ERR: All backends failed: {e}")
         return outcome.failed("web_search", f"the search failed: {e}",
                               query=query or ", ".join(items))
 

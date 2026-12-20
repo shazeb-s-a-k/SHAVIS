@@ -441,4 +441,5 @@ Licensed under **[Creative Commons BY-NC 4.0](https://creativecommons.org/licens
 | Platform | Link |
 | --- | --- |
 | **GitHub** | [github.com/shazeb-s-a-k](https://github.com/shazeb-s-a-k) · [SHAVIS Repo](https://github.com/shazeb-s-a-k/SHAVIS) |
+| **LinkedIn** | [linkedin.com/in/shazeb-anwar-khan](https://www.linkedin.com/in/shazeb-anwar-khan) |
 | **Instagram** | [@shazeb_s_a_k](https://www.instagram.com/shazeb_s_a_k/) |

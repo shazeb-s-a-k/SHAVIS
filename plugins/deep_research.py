@@ -14,10 +14,16 @@ import sys
 import requests
 from bs4 import BeautifulSoup
 
-def _base_dir() -> Path:
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).parent
-    return Path(__file__).resolve().parent.parent
+def _downloads_dir() -> Path:
+    try:
+        from core.paths import data
+        d = data("downloads")
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+    except Exception:
+        d = Path(__file__).resolve().parent.parent / "downloads"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
 
 PLUGIN = {
     "name": "deep_research",
@@ -66,17 +72,20 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
         return "Please provide a topic for deep research."
 
     try:
-        from ddgs import DDGS
+        from actions.web_search import search_results
         queries = [topic, f"{topic} statistics benchmarks facts", f"{topic} pros cons comparison"]
         hits = []
         seen = set()
-        with DDGS() as ddgs:
-            for q in queries:
-                for r in ddgs.text(q, max_results=4):
-                    href = (r.get("href") or "").strip()
-                    if href and href not in seen:
-                        seen.add(href)
-                        hits.append(r)
+        for q in queries:
+            for r in search_results(q, max_results=4):
+                href = (r.get("url") or "").strip()
+                if href and href not in seen:
+                    seen.add(href)
+                    hits.append({
+                        "title": r.get("title", "Source"),
+                        "href": href,
+                        "body": r.get("snippet", ""),
+                    })
 
         if not hits:
             return f"No web sources returned for '{topic}'."
@@ -94,8 +103,7 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
         report = "\n".join(sections)
         saved_note = ""
         if save_report:
-            dl_dir = _base_dir() / "downloads"
-            dl_dir.mkdir(parents=True, exist_ok=True)
+            dl_dir = _downloads_dir()
             slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", topic.lower()).strip("_")[:48] or "research"
             out_path = dl_dir / f"research_{slug}.md"
             out_path.write_text(report, encoding="utf-8")

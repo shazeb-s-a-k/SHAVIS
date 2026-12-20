@@ -35,13 +35,16 @@ PLUGIN = {
     },
 }
 
+_CNW = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+
+
 def _ping_host(host: str = "8.8.8.8", count: int = 3) -> tuple[bool, float]:
     """Pings a target host and returns (success, avg_ms)."""
     param = "-n" if os.name == 'nt' else "-c"
     cmd = ["ping", param, str(count), host]
     try:
         t0 = time.time()
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=8)
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=8, **_CNW)
         elapsed = (time.time() - t0) * 1000 / count
         if res.returncode == 0:
             # Parse output for time=XXms
@@ -66,11 +69,23 @@ def _get_ips() -> tuple[str, str]:
     except Exception:
         pass
 
+    ctx = None
     try:
-        with urllib.request.urlopen("https://api.ipify.org", timeout=3) as resp:
-            public_ip = resp.read().decode("utf-8").strip()
+        from core import tls
+        ctx = tls.context()
     except Exception:
         pass
+
+    for url in ("https://api.ipify.org", "https://icanhazip.com"):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "SHAVIS-NetRadar/1.0"})
+            with urllib.request.urlopen(req, timeout=4, context=ctx) as resp:
+                val = resp.read().decode("utf-8", errors="ignore").strip()
+                if val:
+                    public_ip = val
+                    break
+        except Exception:
+            continue
 
     return local_ip, public_ip
 
@@ -85,7 +100,7 @@ def _get_listening_ports(limit: int = 6) -> list[int]:
     except Exception:
         if os.name == 'nt':
             try:
-                out = subprocess.run(["netstat", "-an", "-p", "tcp"], capture_output=True, text=True, timeout=4).stdout
+                out = subprocess.run(["netstat", "-an", "-p", "tcp"], capture_output=True, text=True, timeout=4, **_CNW).stdout
                 import re
                 for m in re.finditer(r":(\d+)\s+.*LISTENING", out):
                     ports.add(int(m.group(1)))
@@ -94,7 +109,14 @@ def _get_listening_ports(limit: int = 6) -> list[int]:
     return sorted(list(ports))[:limit]
 
 def run(parameters: dict, player=None, session_memory=None) -> str:
-    action = (parameters.get("action") or "full").lower().strip()
+    raw_action = (parameters.get("action") or "full").lower().strip()
+    _aliases = {
+        "ping": "ping", "latency": "ping", "speed": "ping", "test": "ping",
+        "ip": "ip", "public_ip": "ip", "local_ip": "ip", "ip_address": "ip", "my_ip": "ip",
+        "ports": "ports", "port": "ports", "scan": "ports", "scan_ports": "ports",
+        "full": "full", "all": "full", "status": "full",
+    }
+    action = _aliases.get(raw_action, "full")
     target_host = parameters.get("host") or "8.8.8.8"
 
     if player:

@@ -507,6 +507,7 @@ def set_wallpaper_from_url(url: str) -> str:
     """
     import urllib.error
     import urllib.request
+    from core import tls
 
     address = str(url or "").strip()
     if not address.lower().startswith(("http://", "https://")):
@@ -516,7 +517,7 @@ def set_wallpaper_from_url(url: str) -> str:
         request = urllib.request.Request(
             address, headers={"User-Agent": "Mozilla/5.0 (compatible; SHAVIS)",
                               "Accept": "image/*,*/*"})
-        with urllib.request.urlopen(request, timeout=25) as response:
+        with urllib.request.urlopen(request, timeout=25, context=tls.context()) as response:
             content_type = response.headers.get("Content-Type", "")
             data = response.read(_MAX_DOWNLOAD + 1)
     except urllib.error.HTTPError as e:

@@ -113,10 +113,11 @@ def _weather_fetch(url: str, headers: dict) -> tuple[int, dict, bytes]:
     """(status, headers, body) — 304 is an answer, not an error. Replaced in tests."""
     import urllib.error
     import urllib.request
+    from core import tls
     req = urllib.request.Request(url, headers={"User-Agent": weather_ua(),
                                                "Accept": "application/json", **headers})
     try:
-        with urllib.request.urlopen(req, timeout=12) as resp:
+        with urllib.request.urlopen(req, timeout=12, context=tls.context()) as resp:
             return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
     except urllib.error.HTTPError as e:
         if e.code == 304:

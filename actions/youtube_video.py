@@ -136,11 +136,15 @@ def _get_transcript(video_id: str) -> str | None:
     if not _TRANSCRIPT_OK:
         return None
     try:
-        transcript_list = YouTubeTranscriptApi.list_transcripts(video_id)
-        transcript      = None
+        lang_priority = ["en", "hi", "tr", "de", "fr", "es", "it", "pt", "ru", "ja", "ko", "ar", "zh"]
+        # youtube-transcript-api >= 1.0 uses instance API: YouTubeTranscriptApi().list(video_id)
+        if hasattr(YouTubeTranscriptApi, "list_transcripts"):
+            transcript_list = YouTubeTranscriptApi.list_transcripts(video_id)
+        else:
+            api = YouTubeTranscriptApi()
+            transcript_list = api.list(video_id)
 
-        lang_priority = ["en", "tr", "de", "fr", "es", "it", "pt", "ru", "ja", "ko", "ar", "zh"]
-
+        transcript = None
         try:
             transcript = transcript_list.find_manually_created_transcript(lang_priority)
         except Exception:
@@ -158,10 +162,18 @@ def _get_transcript(video_id: str) -> str | None:
             return None
 
         fetched = transcript.fetch()
-        return " ".join(entry["text"] for entry in fetched)
+        chunks = []
+        for entry in fetched:
+            if isinstance(entry, dict):
+                txt = entry.get("text", "")
+            else:
+                txt = getattr(entry, "text", "")
+            if txt:
+                chunks.append(txt)
+        return " ".join(chunks) if chunks else None
 
     except Exception as e:
-        print(f"[YouTube] ⚠️ Transcript fetch failed: {e}")
+        print(f"[YouTube] WARN: Transcript fetch failed: {e}")
         return None
 
 
@@ -311,7 +323,11 @@ def _handle_summarize(parameters: dict, player, speak) -> str:
     if not _TRANSCRIPT_OK:
         return "youtube-transcript-api is not installed. Run: pip install youtube-transcript-api"
 
-    url = _ask_for_url("Please paste the YouTube video URL:")
+    url = (parameters.get("url") or "").strip()
+    if not url and parameters.get("query"):
+        url = _scrape_first_video_url(str(parameters.get("query")).strip()) or ""
+    if not url:
+        url = _ask_for_url("Please paste the YouTube video URL:")
     if not url:
         return "No URL provided, sir. Summary cancelled."
     if not _is_valid_youtube_url(url):
