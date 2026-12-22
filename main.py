@@ -125,7 +125,7 @@ from actions.web_search        import _news as _fetch_news_sync
 from memory.config_manager     import (
     get_brief_enabled, get_media_resolution, get_proactive_audio_enabled,
     get_push_to_talk_enabled, get_sleep_timeout, get_thinking_enabled, get_turn_tuning,
-    get_voice, get_wake_config, get_wake_word_enabled, save_wake_word_enabled,
+    get_voice, get_wake_config, get_wake_word_enabled, get_never_sleep_enabled, save_wake_word_enabled,
     get_input_device, get_output_device, get_mic_profile,
 )
 from core                      import inputlock, outcome
@@ -749,7 +749,8 @@ class ShavisLive:
         # _awake gates the mic (see _listen_audio) and the background speakers.
         # It is True whenever wake word is OFF, so default behaviour is unchanged.
         self._wake_enabled     = get_wake_word_enabled()
-        self._awake            = not self._wake_enabled
+        self._never_sleep      = get_never_sleep_enabled()
+        self._awake            = (not self._wake_enabled) or self._never_sleep
         self._wake_detector: WakeWordDetector | None = None
         self._wake_sleep_timeout = get_sleep_timeout()
 
@@ -812,6 +813,8 @@ class ShavisLive:
 
     def _on_wake_config_changed(self, cfg: dict) -> None:
         wcfg = cfg or get_wake_config()
+        self._never_sleep = bool(wcfg.get("never_sleep") or get_sleep_timeout() <= 0.0)
+        self._wake_sleep_timeout = get_sleep_timeout()
         if self._wake_detector is not None:
             self._wake_detector.update_config(
                 threshold=wcfg.get("threshold"),
@@ -820,6 +823,8 @@ class ShavisLive:
                 model_choice=wcfg.get("model"),
                 custom_model_path=wcfg.get("custom_model_path"),
             )
+        if self._never_sleep and not self._awake:
+            self.wake(reason="Never Sleep enabled")
 
     def _ensure_wake_detector(self) -> bool:
         """Load the detector once using saved wake_config. Idempotent."""
@@ -883,10 +888,10 @@ class ShavisLive:
         self.ui.write_log(f"SYS: Sleeping — {reason}. {hint}")
 
     async def _run_sleep_watch(self) -> None:
-        """Auto-sleep after the configured silence window (wake-word mode only)."""
+        """Auto-sleep after the configured silence window (skipped when Never Sleep is ON)."""
         while True:
             await asyncio.sleep(5)
-            if not self._wake_enabled or not self._awake:
+            if self._never_sleep or not self._wake_enabled or not self._awake:
                 continue
             timeout = get_sleep_timeout()
             if timeout <= 0.0:
@@ -912,7 +917,10 @@ class ShavisLive:
             self._wake_enabled = True
             save_wake_word_enabled(True)
             self._ensure_wake_detector()
-            self.sleep(reason="wake word enabled")
+            if self._never_sleep:
+                self.wake(reason="Never Sleep active")
+            else:
+                self.sleep(reason="wake word enabled")
             return "enabled"
         else:
             self._wake_enabled = False
@@ -2690,10 +2698,11 @@ class ShavisLive:
                     elif self._session_log and getattr(self, "_reconnect_keep", True):
                         self.ui.write_log("SYS: Reconnected — session context preserved.")
 
-                    # Preserve awake status across transient reconnects; only start asleep on cold launch
+                    # Preserve awake status across transient reconnects; stay awake if Never Sleep is ON
                     preserve_awake = bool(self._reconnect_preserve_awake)
                     self._reconnect_preserve_awake = False
-                    if self._wake_enabled and not preserve_awake:
+                    self._never_sleep = get_never_sleep_enabled()
+                    if self._wake_enabled and not preserve_awake and not self._never_sleep:
                         self._ensure_wake_detector()
                         self._awake = False
                         self.ui.set_state("SLEEPING")
@@ -2701,12 +2710,14 @@ class ShavisLive:
                                   if self._wake_detector else "Hey Shavis")
                         self.ui.write_log(f"SYS: SHAVIS online — sleeping. Say '{phrase}' to wake me.")
                     else:
-                        self._awake = True
                         if self._wake_enabled:
+                            self._ensure_wake_detector()
                             self._last_user_speech = time.monotonic()
+                        self._awake = True
                         self.ui.set_state("LISTENING")
                         if not _resumed_with:
-                            self.ui.write_log("SYS: SHAVIS online.")
+                            msg_on = "SYS: SHAVIS online — Never Sleep active." if self._never_sleep else "SYS: SHAVIS online."
+                            self.ui.write_log(msg_on)
 
                     if self._dashboard:
                         await self._dashboard.broadcast({"type": "status", "state": "active"})

@@ -1,15 +1,14 @@
 """
-Local wake-word detection for SHAVIS ("Hey Shavis" / fallback "Hey Jarvis").
+Local wake-word detection for SHAVIS ("Hey Shavis").
 
 Design goals:
   • ZERO cost when the feature is off — openwakeword is imported ONLY inside
     start()/install helpers, never at module load.
   • ZERO latency on the audio path — the microphone callback only does a cheap
     queue push (feed()); inference runs in its own background thread.
-  • Reliable real-world detection — receives clean ungated mic audio, applies
-    wake-safe DC/HPF + gentle AGC (no harsh onset chopping), aligns frames to
-    OpenWakeWord's native 1280-sample (80 ms) window, resets stale buffers on
-    trigger/sleep, and exposes live score telemetry + configurable threshold.
+  • Pure SHAVIS wake hierarchy — prefers a newly trained main `hey_shavis_v3.onnx`
+    when present and falls back seamlessly to current `hey_shavis_v2.onnx` /
+    `hey_shavis.onnx` (or a user-selected custom `.onnx`).
 """
 from __future__ import annotations
 
@@ -24,8 +23,8 @@ from typing import Callable
 from core.paths import data, is_compiled, pip_install_argv, resource
 
 CUSTOM_WAKE_WORD = "Hey Shavis"
-WAKE_MODEL = "hey_jarvis"
-WAKE_WORD_FALLBACK = "Hey Jarvis"
+WAKE_MODEL_PRIMARY_NAME = "hey_shavis_v3.onnx"
+WAKE_MODEL_FALLBACK_NAME = "hey_shavis_v2.onnx"
 
 # Default 0.35 (down from 0.50) balances sensitivity & low false triggers; tunable in Wake Settings.
 DEFAULT_THRESHOLD = 0.35
@@ -35,6 +34,14 @@ FRAME_SAMPLES = 1280  # OpenWakeWord native 80 ms frame @ 16 kHz
 ACTIVE_WAKE_WORD = CUSTOM_WAKE_WORD
 
 
+def _find_model_file(filename: str) -> Path | None:
+    for base in (data("models"), resource("models")):
+        p = base / filename
+        if p.is_file():
+            return p
+    return None
+
+
 def _candidate_shavis_models(custom_path: str = "") -> list[Path]:
     cands: list[Path] = []
     if custom_path:
@@ -42,7 +49,7 @@ def _candidate_shavis_models(custom_path: str = "") -> list[Path]:
         if cp.is_file():
             cands.append(cp)
     for base in (data("models"), resource("models")):
-        for fname in ("hey_shavis_v3.onnx", "hey_shavis.onnx", "hey_shavis_v2.onnx"):
+        for fname in (WAKE_MODEL_PRIMARY_NAME, "hey_shavis.onnx", WAKE_MODEL_FALLBACK_NAME):
             p = base / fname
             if p.is_file() and p not in cands:
                 cands.append(p)
@@ -53,7 +60,7 @@ def _resolve_custom_path(custom_path: str = "") -> Path:
     cands = _candidate_shavis_models(custom_path)
     if cands:
         return cands[0]
-    return resource("models", "hey_shavis_v2.onnx")
+    return resource("models", WAKE_MODEL_FALLBACK_NAME)
 
 
 CUSTOM_WAKE_MODEL_PATH = _resolve_custom_path()
@@ -65,8 +72,6 @@ def _phrase_for_model(model_id_or_path: str) -> str:
         return "Hey Shavis"
     if "sakvis" in low:
         return "Hey Sakvis"
-    if "jarvis" in low:
-        return "Hey Jarvis"
     cleaned = low.replace("_v3", "").replace("_v2", "").replace("_v1", "").replace("_", " ").strip()
     return cleaned.title() if cleaned else CUSTOM_WAKE_WORD
 
@@ -80,52 +85,56 @@ def _oww_models_dir() -> Path | None:
         return None
 
 
-def _has_oww_base_features() -> tuple[bool, bool]:
-    """Return (has_mel_and_embedding, has_fallback_jarvis)."""
+def _has_oww_base_features() -> bool:
+    """True when OpenWakeWord's melspectrogram & embedding ONNX feature extractors exist."""
     d = _oww_models_dir()
     if d is None:
-        return False, False
+        return False
     has_mel = any(d.glob("melspectrogram*.onnx")) or any(d.glob("melspectrogram*.tflite"))
     has_emb = any(d.glob("embedding_model*.onnx")) or any(d.glob("embedding_model*.tflite"))
-    has_jar = any(d.glob(f"{WAKE_MODEL}*.onnx")) or any(d.glob(f"{WAKE_MODEL}*.tflite"))
-    return bool(has_mel and has_emb), bool(has_jar)
+    return bool(has_mel and has_emb)
 
 
 def resolve_wake_model(model_choice: str = "auto", custom_path: str = "") -> tuple[str, str, str]:
     """Return (model_arg_for_oww, display_phrase, model_label)."""
     choice = (model_choice or "auto").strip().lower()
-    _, has_jar = _has_oww_base_features()
-
-    if choice == "hey_jarvis":
-        return WAKE_MODEL, WAKE_WORD_FALLBACK, "hey_jarvis (Built-in)"
+    if choice not in ("auto", "custom", "hey_shavis", "hey_shavis_v2"):
+        choice = "auto"
 
     if choice == "custom" and custom_path:
         cp = Path(custom_path).expanduser()
         if cp.is_file():
             return str(cp), _phrase_for_model(str(cp)), cp.name
 
+    if choice == "hey_shavis_v2":
+        fb = _find_model_file(WAKE_MODEL_FALLBACK_NAME)
+        if fb is not None:
+            return str(fb), _phrase_for_model(str(fb)), f"{fb.name} (Fallback)"
+
     cands = _candidate_shavis_models(custom_path if choice == "custom" else "")
     if cands:
         p = cands[0]
-        return str(p), _phrase_for_model(str(p)), p.name
+        role = "Main" if p.name == WAKE_MODEL_PRIMARY_NAME else "Fallback/Current"
+        return str(p), _phrase_for_model(str(p)), f"{p.name} ({role})"
 
-    if has_jar:
-        return WAKE_MODEL, WAKE_WORD_FALLBACK, "hey_jarvis (Fallback)"
-
-    return WAKE_MODEL, WAKE_WORD_FALLBACK, WAKE_MODEL
+    default_path = resource("models", WAKE_MODEL_FALLBACK_NAME)
+    return str(default_path), CUSTOM_WAKE_WORD, default_path.name
 
 
 def list_available_wake_models() -> list[dict]:
-    """Enumerate available wake models for the UI selector."""
-    items: list[dict] = [
-        {"id": "auto", "label": "Auto (Best Hey Shavis -> Hey Jarvis fallback)"},
-    ]
-    shavis_cands = _candidate_shavis_models()
-    if shavis_cands:
-        items.append({"id": "hey_shavis", "label": f"Hey Shavis ({shavis_cands[0].name})"})
-    _, has_jar = _has_oww_base_features()
-    if has_jar:
-        items.append({"id": "hey_jarvis", "label": "Hey Jarvis (Pretrained Fallback — high noise accuracy)"})
+    """Enumerate available SHAVIS wake models for the UI selector."""
+    has_v3 = _find_model_file(WAKE_MODEL_PRIMARY_NAME) is not None
+    fb_file = _find_model_file(WAKE_MODEL_FALLBACK_NAME)
+    auto_desc = (
+        f"Auto (Best Hey Shavis: {WAKE_MODEL_PRIMARY_NAME} -> {WAKE_MODEL_FALLBACK_NAME} fallback)"
+        if has_v3 else
+        f"Auto (Best Hey Shavis: {WAKE_MODEL_FALLBACK_NAME})"
+    )
+    items: list[dict] = [{"id": "auto", "label": auto_desc}]
+    if has_v3:
+        items.append({"id": "hey_shavis", "label": f"Hey Shavis Main ({WAKE_MODEL_PRIMARY_NAME})"})
+    if fb_file is not None:
+        items.append({"id": "hey_shavis_v2", "label": f"Hey Shavis Fallback ({fb_file.name})"})
     items.append({"id": "custom", "label": "Custom .onnx Wake Model..."})
     return items
 
@@ -140,23 +149,17 @@ def is_installed() -> bool:
 
 
 def is_ready(model_choice: str = "auto", custom_path: str = "") -> bool:
-    """True if openwakeword is installed AND required feature + wake ONNX models exist."""
+    """True if openwakeword is installed AND required feature + SHAVIS wake ONNX models exist."""
     if not is_installed():
         return False
-    has_base, has_jar = _has_oww_base_features()
-    if not has_base:
+    if not _has_oww_base_features():
         return False
-    choice = (model_choice or "auto").strip().lower()
-    if choice == "hey_jarvis":
-        return has_jar
-    if _candidate_shavis_models(custom_path):
-        return True
-    return has_jar
+    return bool(_candidate_shavis_models(custom_path))
 
 
 def install_and_download(logger: Callable[[str], None] = print,
                          notify: Callable[[str], None] | None = None) -> tuple[bool, str]:
-    """One-click setup: install openwakeword (source builds) & download base models."""
+    """One-click setup: install openwakeword (source builds) & download base feature extractors."""
     _tell = notify or (lambda _msg: None)
     try:
         if not is_installed():
@@ -169,21 +172,18 @@ def install_and_download(logger: Callable[[str], None] = print,
             if r.returncode != 0:
                 tail = (r.stderr or r.stdout or "").strip().splitlines()[-1:] or [""]
                 return False, f"pip install failed: {tail[0][:160]}"
-        logger("Wake word: downloading models…")
-        _tell("Wake word: downloading models…")
+        logger("Wake word: downloading OpenWakeWord feature models…")
+        _tell("Wake word: downloading OpenWakeWord feature models…")
         try:
             import openwakeword.utils as _u
-            try:
-                _u.download_models([WAKE_MODEL])
-            except TypeError:
-                _u.download_models()
+            _u.download_models([])
         except Exception as e:
             return False, f"model download failed: {e}"
 
         if not is_ready():
-            return False, "installed, but the wake model could not be loaded."
+            return False, "installed, but the Hey Shavis wake model could not be loaded."
         logger("Wake word: ready.")
-        return True, "Wake word installed and ready."
+        return True, "Hey Shavis wake word installed and ready."
     except Exception as e:
         return False, f"setup error: {e}"
 

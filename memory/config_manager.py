@@ -106,10 +106,14 @@ def save_voice(voice_name: str) -> None:
 
 
 DEFAULT_WAKE_THRESHOLD = 0.35
-WAKE_MODEL_CHOICES = ("auto", "hey_shavis", "hey_jarvis", "custom")
+WAKE_MODEL_CHOICES = ("auto", "hey_shavis", "hey_shavis_v2", "custom")
 
 
-def _normalize_wake_config(raw: dict | None, enabled_fallback: bool = False) -> dict:
+def _normalize_wake_config(
+    raw: dict | None,
+    enabled_fallback: bool = False,
+    never_sleep_fallback: bool = False,
+) -> dict:
     cfg = {
         "enabled": bool(enabled_fallback),
         "threshold": DEFAULT_WAKE_THRESHOLD,
@@ -117,6 +121,7 @@ def _normalize_wake_config(raw: dict | None, enabled_fallback: bool = False) -> 
         "custom_model_path": "",
         "wake_agc": True,
         "cooldown_sec": 2.0,
+        "never_sleep": bool(never_sleep_fallback),
     }
     if isinstance(raw, dict):
         if "enabled" in raw:
@@ -128,6 +133,8 @@ def _normalize_wake_config(raw: dict | None, enabled_fallback: bool = False) -> 
                 pass
         if "model" in raw:
             m = str(raw["model"] or "auto").strip().lower()
+            if m in ("hey_jarvis", "jarvis"):
+                m = "auto"
             cfg["model"] = m if m in WAKE_MODEL_CHOICES else "auto"
         if "custom_model_path" in raw:
             cfg["custom_model_path"] = str(raw["custom_model_path"] or "").strip()
@@ -138,13 +145,29 @@ def _normalize_wake_config(raw: dict | None, enabled_fallback: bool = False) -> 
                 cfg["cooldown_sec"] = round(max(0.5, min(10.0, float(raw["cooldown_sec"]))), 1)
             except (TypeError, ValueError):
                 pass
+        if "never_sleep" in raw:
+            cfg["never_sleep"] = bool(raw["never_sleep"])
     return cfg
 
 
 def get_wake_config() -> dict:
     """Return normalized wake-word settings from api_keys.json."""
     data = load_api_keys()
-    return _normalize_wake_config(data.get("wake_config"), bool(data.get("wake_word_enabled", False)))
+    ns_fallback = float(data.get("sleep_timeout", 120.0)) <= 0.0
+    return _normalize_wake_config(
+        data.get("wake_config"),
+        bool(data.get("wake_word_enabled", False)),
+        never_sleep_fallback=ns_fallback,
+    )
+
+
+def get_never_sleep_enabled() -> bool:
+    """True when the assistant should never auto-sleep (stays awake continuously)."""
+    data = load_api_keys()
+    wc = data.get("wake_config") if isinstance(data.get("wake_config"), dict) else {}
+    if "never_sleep" in wc:
+        return bool(wc.get("never_sleep"))
+    return float(data.get("sleep_timeout", 120.0)) <= 0.0
 
 
 def save_wake_config(**fields) -> dict:
@@ -156,9 +179,21 @@ def save_wake_config(**fields) -> dict:
             data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
         except Exception:
             data = {}
-    cur = _normalize_wake_config(data.get("wake_config"), bool(data.get("wake_word_enabled", False)))
+    cur_timeout = float(data.get("sleep_timeout", 120.0))
+    cur = _normalize_wake_config(
+        data.get("wake_config"),
+        bool(data.get("wake_word_enabled", False)),
+        never_sleep_fallback=(cur_timeout <= 0.0),
+    )
     cur.update(fields)
-    norm = _normalize_wake_config(cur, cur.get("enabled", False))
+    norm = _normalize_wake_config(cur, cur.get("enabled", False), cur.get("never_sleep", False))
+    if "never_sleep" in fields:
+        if norm["never_sleep"]:
+            if cur_timeout > 0.0:
+                data["prev_sleep_timeout"] = cur_timeout
+            data["sleep_timeout"] = 0.0
+        elif cur_timeout <= 0.0:
+            data["sleep_timeout"] = float(data.get("prev_sleep_timeout", 120.0) or 120.0)
     data["wake_config"] = norm
     data["wake_word_enabled"] = bool(norm["enabled"])
     CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")

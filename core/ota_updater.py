@@ -20,7 +20,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Optional
 
-APP_VERSION = "2.3.1-si"
+APP_VERSION = "2.3.2-si"
 DEFAULT_REPO_URL = "https://github.com/shazeb-s-a-k/SHAVIS.git"
 DEFAULT_API_BASE = "https://api.github.com"
 

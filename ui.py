@@ -3896,7 +3896,7 @@ class WakeConfigOverlay(_HudOverlay):
         )
 
         from core.wake_word import list_available_wake_models, resolve_wake_model
-        from memory.config_manager import get_wake_config
+        from memory.config_manager import get_wake_config, get_never_sleep_enabled
         cfg = get_wake_config()
 
         lbl_m = QLabel("ACTIVE WAKE MODEL")
@@ -3928,9 +3928,8 @@ class WakeConfigOverlay(_HudOverlay):
         _, cur_phrase, cur_label = resolve_wake_model(cfg["model"], self._custom_path)
         self._model_note = QLabel(
             f"Active phrase: '{cur_phrase}' ({cur_label}). "
-            f"Note: hey_shavis_v2.onnx (103 KB) works best at calm/moderate pace; "
-            f"if fast/noisy speech still struggles, try Balanced/Sensitive (0.25–0.35), "
-            f"Hey Jarvis fallback, or retrain hey_shavis_v3.onnx."
+            f"Pipeline: hey_shavis_v3.onnx (Main, once trained) -> hey_shavis_v2.onnx (Current Fallback). "
+            f"Try Balanced/Sensitive (0.25–0.35) + AGC for quiet mics."
         )
         self._model_note.setWordWrap(True)
         self._model_note.setFont(QFont("Courier New", 8))
@@ -3986,6 +3985,11 @@ class WakeConfigOverlay(_HudOverlay):
             self._cd_box.setCurrentIndex(cidx)
         opt_row.addWidget(self._cd_box)
         lay.addLayout(opt_row)
+
+        self._never_sleep_chk = QCheckBox("Never Sleep (Stay awake continuously — disable auto-sleep)")
+        self._never_sleep_chk.setChecked(bool(cfg.get("never_sleep") or get_never_sleep_enabled()))
+        self._never_sleep_chk.setStyleSheet(_chk_css)
+        lay.addWidget(self._never_sleep_chk)
 
         # Live Confidence Bar + Test Controls
         self._score_bar = QProgressBar()
@@ -4072,8 +4076,8 @@ class WakeConfigOverlay(_HudOverlay):
         _, ph, lbl = resolve_wake_model(mc, self._custom_path)
         self._model_note.setText(
             f"Selected: '{ph}' ({lbl}). "
-            f"Tip: hey_shavis_v2.onnx works best at 0.25–0.35 threshold with AGC enabled; "
-            f"use Hey Jarvis or retrain hey_shavis_v3 if noisy room detection misses."
+            f"Pipeline: hey_shavis_v3.onnx (Main, once trained) -> hey_shavis_v2.onnx (Fallback). "
+            f"Recommended threshold: 0.25–0.35 with Wake Auto-Gain ON."
         )
         if self._test_det is not None:
             self._stop_test()
@@ -4204,6 +4208,7 @@ class WakeConfigOverlay(_HudOverlay):
             custom_model_path=self._custom_path,
             wake_agc=self._agc_chk.isChecked(),
             cooldown_sec=float(self._cd_box.currentData() or 2.0),
+            never_sleep=self._never_sleep_chk.isChecked(),
         )
         self.config_saved.emit(saved)
         self.hide()
