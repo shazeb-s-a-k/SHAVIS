@@ -246,13 +246,29 @@ class WhatsAppDesktopDriver:
 
     def _find_search_box(self, win):
         try:
-            for ed in win.descendants(control_type="Edit"):
+            w_rect = win.rectangle()
+            max_x = w_rect.left + int(w_rect.width() * 0.45)
+            min_y = w_rect.top + 60
+            max_y = w_rect.top + 185
+            edits = win.descendants(control_type="Edit")
+        except Exception:
+            return None
+        fallback = None
+        for ed in edits:
+            try:
+                r = ed.rectangle()
+                if r.width() < 50 or r.height() <= 0:
+                    continue
                 name = (ed.window_text() or "").lower()
                 if any(p in name for p in _SEARCH_PATTERNS):
                     return ed
-        except Exception:
-            pass
-        return None
+                # If a previous query text (e.g. 'MUMMA JIO') is still in the search box, its label changes!
+                # Locate it reliably by its top-left sidebar position.
+                if fallback is None and r.left < max_x and min_y <= r.top <= max_y:
+                    fallback = ed
+            except Exception:
+                continue
+        return fallback
 
     def _find_composer(self, win):
         try:
@@ -276,29 +292,41 @@ class WhatsAppDesktopDriver:
         """Click the best matching chat row from the left-side search results."""
         try:
             w_rect = win.rectangle()
-            # Results list sits on the left panel below search bar (y > top + 120)
-            max_x = w_rect.left + int(w_rect.width() * 0.45)
-            min_y = w_rect.top + 110
-            candidates = []
-            for ctrl_type in ("ListItem", "Button", "GridItem", "DataItem"):
-                for el in win.descendants(control_type=ctrl_type):
-                    try:
-                        r = el.rectangle()
-                        if r.width() < 80 or r.height() < 32 or r.left > max_x or r.top < min_y:
-                            continue
-                        txt = (el.window_text() or "").strip()
-                        if _matches_contact(txt, receiver):
-                            candidates.append((r.top, el, txt))
-                    except Exception:
+            # Results list sits on the left panel below search bar (y > top + 140)
+            max_x = w_rect.left + int(w_rect.width() * 0.48)
+            min_y = w_rect.top + 135
+        except Exception:
+            return False
+
+        candidates = []
+        # Check DataItem & ListItem first (WhatsApp 2.2649 uses DataItem for chat rows — avoids scanning 2700+ Buttons)
+        for ctrl_type in ("DataItem", "ListItem", "Button"):
+            try:
+                els = win.descendants(control_type=ctrl_type)
+            except Exception:
+                continue
+            for el in els:
+                try:
+                    r = el.rectangle()
+                    if r.width() < 80 or r.height() < 32 or r.left > max_x or r.top < min_y:
                         continue
+                    txt = (el.window_text() or "").strip()
+                    if _matches_contact(txt, receiver):
+                        candidates.append((r.top, el, txt))
+                except Exception:
+                    continue
             if candidates:
-                candidates.sort(key=lambda x: x[0])
-                _, el, _ = candidates[0]
+                break
+
+        if candidates:
+            candidates.sort(key=lambda x: x[0])
+            _, el, _ = candidates[0]
+            try:
                 el.click_input()
                 time.sleep(0.55)
                 return True
-        except Exception:
-            pass
+            except Exception:
+                pass
         return False
 
     def _verify_active_chat(self, win, receiver: str) -> bool:
@@ -306,23 +334,25 @@ class WhatsAppDesktopDriver:
         try:
             w_rect = win.rectangle()
             split_x = w_rect.left + int(w_rect.width() * 0.25)
-            header_bottom = w_rect.top + 170
-            texts = []
-            for ct in ("Button", "Text", "Heading"):
-                for el in win.descendants(control_type=ct):
-                    try:
-                        r = el.rectangle()
-                        if r.left >= split_x and r.top <= header_bottom:
-                            t = (el.window_text() or "").strip()
-                            if t:
-                                texts.append(t)
-                    except Exception:
-                        continue
-            for t in texts:
-                if _matches_contact(t, receiver):
-                    return True
+            header_bottom = w_rect.top + 165
         except Exception:
-            pass
+            return False
+
+        for ct in ("Button", "Text"):
+            try:
+                els = win.descendants(control_type=ct)
+            except Exception:
+                continue
+            for el in els:
+                try:
+                    r = el.rectangle()
+                    # Must be visible inside the top header band (skip scrolled offscreen bubbles where r.top < w_rect.top)
+                    if r.left >= split_x and (w_rect.top + 28) <= r.top <= header_bottom:
+                        t = (el.window_text() or "").strip()
+                        if t and _matches_contact(t, receiver):
+                            return True
+                except Exception:
+                    continue
         return False
 
     def _open_chat(self, receiver: str) -> tuple[bool, Optional[object], str]:
@@ -331,7 +361,12 @@ class WhatsAppDesktopDriver:
         if win is None:
             return False, None, "WhatsApp Desktop window could not be opened."
 
-        # Fast-path phone number via protocol URI if purely phone digits
+        # Fast-path 0: If the requested contact's chat is ALREADY open on screen, skip searching!
+        if self._verify_active_chat(win, receiver):
+            self._active_contact = receiver
+            return True, win, ""
+
+        # Fast-path 1: Phone number via protocol URI if purely phone digits
         digits = re.sub(r"\D", "", receiver)
         if re.fullmatch(r"\+?[\d\s\-()]{7,20}", receiver.strip()) and len(digits) >= 7:
             try:
@@ -343,6 +378,18 @@ class WhatsAppDesktopDriver:
                     return True, win, ""
             except Exception:
                 pass
+
+        # Switch to Chats tab if currently on Calls/Status tab
+        try:
+            for b in win.descendants(control_type="Button"):
+                if (b.window_text() or "").strip().lower() == "chats":
+                    r = b.rectangle()
+                    if r.left < win.rectangle().left + 90:
+                        b.click_input()
+                        time.sleep(0.25)
+                    break
+        except Exception:
+            pass
 
         search_box = self._find_search_box(win)
         if search_box is not None:
@@ -361,26 +408,27 @@ class WhatsAppDesktopDriver:
 
         clicked = self._click_search_match(win, receiver)
         if not clicked:
-            # Keyboard fallback when WebView virtualizes row names
+            # Keyboard fallback (Tab into chat list + Down + Enter in WebView2)
+            pyautogui.press("tab")
+            time.sleep(0.15)
             pyautogui.press("down")
             time.sleep(0.2)
             pyautogui.press("enter")
             time.sleep(0.6)
 
-        # Verify the opened conversation belongs to the requested contact
         if self._verify_active_chat(win, receiver):
             self._active_contact = receiver
             return True, win, ""
 
-        # If search row didn't verify yet, try pressing Enter directly on active search match
         if not clicked:
+            pyautogui.press("down")
+            time.sleep(0.15)
             pyautogui.press("enter")
             time.sleep(0.6)
             if self._verify_active_chat(win, receiver):
                 self._active_contact = receiver
                 return True, win, ""
 
-        # Composer present + matched row clicked via UIA is still safe; otherwise refuse to guess
         if clicked and self._find_composer(win) is not None:
             self._active_contact = receiver
             return True, win, ""
@@ -434,32 +482,24 @@ class WhatsAppDesktopDriver:
         try:
             w_rect = win.rectangle()
             split_x = w_rect.left + int(w_rect.width() * 0.30)
+            header_top = w_rect.top + 28
             header_bottom = w_rect.top + 175
-            best = None
-            for b in win.descendants(control_type="Button"):
+            buttons = win.descendants(control_type="Button")
+            split_btn = None
+            for b in buttons:
                 try:
                     r = b.rectangle()
-                    if r.left < split_x or r.top > header_bottom or r.width() <= 0 or r.height() <= 0:
-                        continue
-                    label = ((b.window_text() or "") + " " + (b.element_info.automation_id or "")).lower()
-                    if any(p in label for p in patterns) and not any(a in label for a in anti):
-                        best = b
-                        break
-                except Exception:
-                    continue
-            if best is not None:
-                return best
-            # Some WhatsApp versions group Voice/Video inside a single "Call" split menu button
-            for b in win.descendants(control_type="Button"):
-                try:
-                    r = b.rectangle()
-                    if r.left < split_x or r.top > header_bottom or r.width() <= 0:
+                    if r.left < split_x or r.top < header_top or r.top > header_bottom or r.width() <= 0 or r.height() <= 0 or r.height() > 80:
                         continue
                     label = ((b.window_text() or "") + " " + (b.element_info.automation_id or "")).strip().lower()
-                    if label in ("call", "make a call", "call menu"):
+                    if any(p in label for p in patterns) and not any(a in label for a in anti):
                         return b
+                    if split_btn is None and label in ("call", "make a call", "call menu"):
+                        split_btn = b
                 except Exception:
                     continue
+            if split_btn is not None:
+                return split_btn
         except Exception:
             pass
         return None
@@ -498,10 +538,80 @@ class WhatsAppDesktopDriver:
             pass
         return None
 
+    def _start_call_via_calls_tab(self, win, receiver: str, video: bool = False) -> bool:
+        """Fallback path: open sidebar Calls tab -> New call -> search contact -> click Voice/Video call."""
+        import pyautogui
+        try:
+            w_rect = win.rectangle()
+            calls_tab = None
+            for b in win.descendants(control_type="Button"):
+                try:
+                    if (b.window_text() or "").strip().lower() == "calls" and b.rectangle().left < w_rect.left + 90:
+                        calls_tab = b
+                        break
+                except Exception:
+                    continue
+            if calls_tab is None:
+                return False
+            calls_tab.click_input()
+            time.sleep(0.5)
+
+            # Open "Start call" or "New call" if visible
+            for b in win.descendants(control_type="Button"):
+                try:
+                    nm = (b.window_text() or "").strip().lower()
+                    if nm in ("new call", "start call"):
+                        b.click_input()
+                        time.sleep(0.45)
+                        break
+                except Exception:
+                    continue
+
+            # Find call search input ("Search name, number or @username")
+            for ed in win.descendants(control_type="Edit"):
+                try:
+                    nm = (ed.window_text() or "").lower()
+                    if "search" in nm or "username" in nm or "number" in nm:
+                        ed.click_input()
+                        time.sleep(0.15)
+                        self._clear_and_paste(receiver)
+                        time.sleep(1.0)
+                        break
+                except Exception:
+                    continue
+
+            # Click matching contact row and look for Voice/Video call button inside the row / picker
+            max_x = w_rect.left + int(w_rect.width() * 0.65)
+            sub_pats = _VIDEO_CALL_PATTERNS if video else _VOICE_CALL_PATTERNS
+            for el in win.descendants(control_type="Button"):
+                try:
+                    nm = (el.window_text() or "").lower()
+                    if any(sp in nm for sp in sub_pats) and el.rectangle().left <= max_x:
+                        # Prefer the button near or below the first matching contact
+                        el.click_input()
+                        return True
+                except Exception:
+                    continue
+
+            # Fallback keyboard selection on Calls list
+            if self._click_search_match(win, receiver):
+                btn = self._find_header_call_button(win, video=video)
+                if btn is not None:
+                    btn.click_input()
+                    return True
+        except Exception:
+            pass
+        return False
+
     def start_call(self, receiver: str, video: bool = False) -> tuple[bool, str]:
         with self._op_lock:
             import pyautogui
             ok, win, err = self._open_chat(receiver)
+            if (not ok or win is None) and win is not None:
+                # Try Calls tab fallback directly before giving up
+                if self._start_call_via_calls_tab(win, receiver, video=video):
+                    time.sleep(1.2)
+                    return True, ""
             if not ok or win is None:
                 return False, err or f"Contact '{receiver}' could not be opened."
 
