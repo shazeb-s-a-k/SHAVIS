@@ -3510,6 +3510,46 @@ class AudioDeviceOverlay(_HudOverlay):
 
         self._load_profile_into_ui(get_mic_profile())
 
+        wa_sep = QFrame(); wa_sep.setFrameShape(QFrame.Shape.HLine)
+        wa_sep.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
+        lay.addWidget(wa_sep)
+
+        wa_hdr = QLabel("📞  WHATSAPP CALL AUDIO ROUTING (OPTIONAL VIRTUAL CABLE / VOICEMEETER)")
+        wa_hdr.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        wa_hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        lay.addWidget(wa_hdr)
+
+        wa_row = QHBoxLayout(); wa_row.setSpacing(6)
+        wa_out_col = QVBoxLayout(); wa_out_col.setSpacing(2)
+        wa_out_lbl = QLabel("CALL VOICE OUTPUT (TO CALLER)")
+        wa_out_lbl.setFont(QFont("Courier New", 7))
+        wa_out_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        wa_out_col.addWidget(wa_out_lbl)
+        self._wa_out_box = QComboBox()
+        self._wa_out_box.setFont(QFont("Courier New", 8))
+        self._wa_out_box.setFixedHeight(26)
+        self._wa_out_box.setStyleSheet(_combo_css)
+        wa_out_col.addWidget(self._wa_out_box)
+        wa_row.addLayout(wa_out_col, 1)
+
+        wa_in_col = QVBoxLayout(); wa_in_col.setSpacing(2)
+        wa_in_lbl = QLabel("CALL REPLY LISTENER (FROM CALLER)")
+        wa_in_lbl.setFont(QFont("Courier New", 7))
+        wa_in_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        wa_in_col.addWidget(wa_in_lbl)
+        self._wa_in_box = QComboBox()
+        self._wa_in_box.setFont(QFont("Courier New", 8))
+        self._wa_in_box.setFixedHeight(26)
+        self._wa_in_box.setStyleSheet(_combo_css)
+        wa_in_col.addWidget(self._wa_in_box)
+        wa_row.addLayout(wa_in_col, 1)
+        lay.addLayout(wa_row)
+
+        self._wa_hangup_chk = QCheckBox("Auto-hangup WhatsApp call after delivering spoken message")
+        self._wa_hangup_chk.setStyleSheet(_chk_css)
+        lay.addWidget(self._wa_hangup_chk)
+        self._populate_wa_devices(refresh=False)
+
         row = QHBoxLayout(); row.setSpacing(8)
         ok = QPushButton("▸  APPLY && SAVE PROFILE")
         ok.setFixedHeight(32)
@@ -3558,6 +3598,33 @@ class AudioDeviceOverlay(_HudOverlay):
 
         _fill(self._in_box, "input", cur_in or "")
         _fill(self._out_box, "output", cur_out or "")
+        if hasattr(self, "_wa_out_box") and hasattr(self, "_wa_in_box"):
+            self._populate_wa_devices(refresh=refresh)
+
+    def _populate_wa_devices(self, refresh: bool = False):
+        from core.audio_devices import list_devices
+        from memory.config_manager import get_whatsapp_call_config
+
+        cfg = get_whatsapp_call_config()
+        cur_wout = self._wa_out_box.currentData() if self._wa_out_box.count() else cfg.get("output_device", "")
+        cur_win = self._wa_in_box.currentData() if self._wa_in_box.count() else cfg.get("input_device", "")
+
+        def _fill_wa(box: QComboBox, kind: str, current: str):
+            box.blockSignals(True)
+            box.clear()
+            box.addItem(f"{self._DEFAULT_LABEL} (Speakers/Mic)", "")
+            for name in list_devices(kind, refresh=refresh):
+                box.addItem(name, name)
+            idx = box.findData(current) if current else 0
+            box.setCurrentIndex(idx if idx >= 0 else 0)
+            if current and idx < 0:
+                box.addItem(f"{current}  (not connected)", current)
+                box.setCurrentIndex(box.count() - 1)
+            box.blockSignals(False)
+
+        _fill_wa(self._wa_out_box, "output", cur_wout or "")
+        _fill_wa(self._wa_in_box, "input", cur_win or "")
+        self._wa_hangup_chk.setChecked(bool(cfg.get("auto_hangup", True)))
 
     def _current_profile(self) -> dict:
         return {
@@ -3745,6 +3812,7 @@ class AudioDeviceOverlay(_HudOverlay):
         from memory.config_manager import (
             get_input_device, get_output_device,
             save_input_device, save_output_device, save_mic_profile,
+            save_whatsapp_call_config,
         )
         self._stop_test_stream()
         new_in  = self._in_box.currentData()  or ""
@@ -3754,6 +3822,12 @@ class AudioDeviceOverlay(_HudOverlay):
         save_input_device(new_in)
         save_output_device(new_out)
         save_mic_profile(prof, new_in)
+        if hasattr(self, "_wa_out_box"):
+            save_whatsapp_call_config(
+                output_device=self._wa_out_box.currentData() or "",
+                input_device=self._wa_in_box.currentData() or "",
+                auto_hangup=self._wa_hangup_chk.isChecked(),
+            )
         self.dsp_changed.emit(prof)
         self.hide()
         if changed:
@@ -5034,6 +5108,7 @@ class MainWindow(QMainWindow):
         self.on_audio_device_change = None  # callable: () -> None — reopen audio streams
         self.on_mic_dsp_change = None   # callable: (profile: dict) -> None — live mic boost/DSP update
         self.on_mic_test_pause = None   # callable: (paused: bool) -> None — yield mic while calibrating
+        self.on_call_hold      = None   # callable: (held: bool) -> None — hold mic during WhatsApp AI call
         self._confirm_overlay  = None   # live ConfirmBanner, if one is on screen
         self.get_plugins       = None   # callable: () -> list[dict], set by ShavisLive
         self.get_plugin_settings = None # callable: () -> list[dict] settings schemas, set by ShavisLive
@@ -8905,6 +8980,12 @@ class ShavisUI:
     @on_mic_test_pause.setter
     def on_mic_test_pause(self, cb):
         self._win.on_mic_test_pause = cb
+    @property
+    def on_call_hold(self):
+        return self._win.on_call_hold
+    @on_call_hold.setter
+    def on_call_hold(self, cb):
+        self._win.on_call_hold = cb
     def show_confirm(self, title: str, detail: str) -> None:
         """Thread-safe: raise the irreversible-action gate. Called from action
         handlers running in executor threads, so it goes through a signal."""

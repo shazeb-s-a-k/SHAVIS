@@ -804,3 +804,36 @@ def get_ui_look() -> dict:
 
 def save_ui_look(look: dict) -> None:
     _save_flag("ui_look", {k: look[k] for k in UI_LOOK_DEFAULTS if k in look})
+
+
+# ── WhatsApp Voice/Video Call Routing ────────────────────────────────────────
+WHATSAPP_CALL_DEFAULTS = {
+    "output_device": "",        # "" = system default; or virtual cable e.g. Voicemeeter Input / CABLE Input
+    "input_device": "",         # "" = system default; or Voicemeeter Out B1 / CABLE Output
+    "auto_hangup": True,
+    "wait_for_reply": True,
+    "interactive_reply": True,
+    "confirm_before_call": False,
+}
+
+
+def get_whatsapp_call_config() -> dict:
+    raw = load_api_keys().get("whatsapp_call")
+    raw = raw if isinstance(raw, dict) else {}
+    return {
+        "output_device": str(raw.get("output_device", "") or "").strip(),
+        "input_device": str(raw.get("input_device", "") or "").strip(),
+        "auto_hangup": bool(raw.get("auto_hangup", True)),
+        "wait_for_reply": bool(raw.get("wait_for_reply", True)),
+        "interactive_reply": bool(raw.get("interactive_reply", True)),
+        "confirm_before_call": bool(raw.get("confirm_before_call", False)),
+    }
+
+
+def save_whatsapp_call_config(**fields) -> dict:
+    cur = get_whatsapp_call_config()
+    for k, dv in WHATSAPP_CALL_DEFAULTS.items():
+        if k in fields and fields[k] is not None:
+            cur[k] = str(fields[k]).strip() if isinstance(dv, str) else bool(fields[k])
+    _save_flag("whatsapp_call", cur)
+    return cur

@@ -662,6 +662,7 @@ class ShavisLive:
         self.ui.on_audio_device_change = self._on_audio_device_change
         self.ui.on_mic_dsp_change = self._on_mic_dsp_change
         self.ui.on_mic_test_pause = self._set_mic_test_pause
+        self.ui.on_call_hold      = self._set_call_mic_hold
         self._reconnect_event: asyncio.Event | None = None
         self._reconnect_keep = True   # False → next rebuild drops the resumption handle
 
@@ -1165,6 +1166,12 @@ class ShavisLive:
         """Pause/resume streaming mic callback while Audio Calibration Studio probes hardware."""
         self._mic_test_paused = bool(paused)
         if not paused and self._wake_detector is not None:
+            self._wake_detector.reset()
+
+    def _set_call_mic_hold(self, held: bool):
+        """Hold/resume main PC mic streaming while SHAVIS speaks on an active WhatsApp call."""
+        self._phone_active = bool(held)
+        if not held and self._wake_detector is not None:
             self._wake_detector.reset()
 
     def _on_audio_device_change(self):
