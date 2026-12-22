@@ -95,8 +95,8 @@ def _has_oww_base_features() -> bool:
     return bool(has_mel and has_emb)
 
 
-def resolve_wake_model(model_choice: str = "auto", custom_path: str = "") -> tuple[str, str, str]:
-    """Return (model_arg_for_oww, display_phrase, model_label)."""
+def resolve_wake_models(model_choice: str = "auto", custom_path: str = "") -> tuple[list[str], str, str]:
+    """Return (list_of_model_args_for_oww, display_phrase, model_label)."""
     choice = (model_choice or "auto").strip().lower()
     if choice not in ("auto", "custom", "hey_shavis", "hey_shavis_v2"):
         choice = "auto"
@@ -104,37 +104,58 @@ def resolve_wake_model(model_choice: str = "auto", custom_path: str = "") -> tup
     if choice == "custom" and custom_path:
         cp = Path(custom_path).expanduser()
         if cp.is_file():
-            return str(cp), _phrase_for_model(str(cp)), cp.name
+            return [str(cp)], _phrase_for_model(str(cp)), cp.name
+
+    v3 = _find_model_file(WAKE_MODEL_PRIMARY_NAME)
+    v2 = _find_model_file(WAKE_MODEL_FALLBACK_NAME)
+    base = _find_model_file("hey_shavis.onnx")
+
+    if choice == "hey_shavis":
+        primary = v3 or base or v2
+        if primary is not None:
+            return [str(primary)], CUSTOM_WAKE_WORD, f"{primary.name} (Main)"
 
     if choice == "hey_shavis_v2":
-        fb = _find_model_file(WAKE_MODEL_FALLBACK_NAME)
+        fb = v2 or base or v3
         if fb is not None:
-            return str(fb), _phrase_for_model(str(fb)), f"{fb.name} (Fallback)"
+            return [str(fb)], CUSTOM_WAKE_WORD, f"{fb.name} (Fallback)"
+
+    # Auto mode: run Main (hey_shavis_v3.onnx) + Fallback (hey_shavis_v2.onnx) together
+    if v3 is not None and v2 is not None:
+        return [str(v3), str(v2)], CUSTOM_WAKE_WORD, f"{v3.name} (Main) + {v2.name} (Fallback)"
 
     cands = _candidate_shavis_models(custom_path if choice == "custom" else "")
     if cands:
         p = cands[0]
-        role = "Main" if p.name == WAKE_MODEL_PRIMARY_NAME else "Fallback/Current"
-        return str(p), _phrase_for_model(str(p)), f"{p.name} ({role})"
+        role = "Main" if p.name == WAKE_MODEL_PRIMARY_NAME else "Fallback"
+        return [str(p)], _phrase_for_model(str(p)), f"{p.name} ({role})"
 
     default_path = resource("models", WAKE_MODEL_FALLBACK_NAME)
-    return str(default_path), CUSTOM_WAKE_WORD, default_path.name
+    return [str(default_path)], CUSTOM_WAKE_WORD, default_path.name
+
+
+def resolve_wake_model(model_choice: str = "auto", custom_path: str = "") -> tuple[str, str, str]:
+    """Return (primary_model_arg_for_oww, display_phrase, model_label)."""
+    paths, phrase, label = resolve_wake_models(model_choice, custom_path)
+    return paths[0], phrase, label
 
 
 def list_available_wake_models() -> list[dict]:
     """Enumerate available SHAVIS wake models for the UI selector."""
     has_v3 = _find_model_file(WAKE_MODEL_PRIMARY_NAME) is not None
     fb_file = _find_model_file(WAKE_MODEL_FALLBACK_NAME)
-    auto_desc = (
-        f"Auto (Best Hey Shavis: {WAKE_MODEL_PRIMARY_NAME} -> {WAKE_MODEL_FALLBACK_NAME} fallback)"
-        if has_v3 else
-        f"Auto (Best Hey Shavis: {WAKE_MODEL_FALLBACK_NAME})"
-    )
+    if has_v3 and fb_file is not None:
+        auto_desc = f"Auto (Main: {WAKE_MODEL_PRIMARY_NAME} + Fallback: {fb_file.name})"
+    elif has_v3:
+        auto_desc = f"Auto (Main: {WAKE_MODEL_PRIMARY_NAME})"
+    else:
+        auto_desc = f"Auto (Hey Shavis: {WAKE_MODEL_FALLBACK_NAME})"
+
     items: list[dict] = [{"id": "auto", "label": auto_desc}]
     if has_v3:
-        items.append({"id": "hey_shavis", "label": f"Hey Shavis Main ({WAKE_MODEL_PRIMARY_NAME})"})
+        items.append({"id": "hey_shavis", "label": f"Main Only ({WAKE_MODEL_PRIMARY_NAME})"})
     if fb_file is not None:
-        items.append({"id": "hey_shavis_v2", "label": f"Hey Shavis Fallback ({fb_file.name})"})
+        items.append({"id": "hey_shavis_v2", "label": f"Previous / Fallback Only ({fb_file.name})"})
     items.append({"id": "custom", "label": "Custom .onnx Wake Model..."})
     return items
 
@@ -287,10 +308,10 @@ class WakeWordDetector:
         try:
             from openwakeword.model import Model
 
-            model_arg, phrase, label = resolve_wake_model(
+            model_paths, phrase, label = resolve_wake_models(
                 self._model_choice, self._custom_model_path
             )
-            self._model = Model(wakeword_models=[model_arg], inference_framework="onnx")
+            self._model = Model(wakeword_models=model_paths, inference_framework="onnx")
             self._active_phrase = phrase
             self._active_model_label = label
             ACTIVE_WAKE_WORD = phrase

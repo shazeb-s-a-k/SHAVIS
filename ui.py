@@ -3928,7 +3928,7 @@ class WakeConfigOverlay(_HudOverlay):
         _, cur_phrase, cur_label = resolve_wake_model(cfg["model"], self._custom_path)
         self._model_note = QLabel(
             f"Active phrase: '{cur_phrase}' ({cur_label}). "
-            f"Pipeline: hey_shavis_v3.onnx (Main, once trained) -> hey_shavis_v2.onnx (Current Fallback). "
+            f"Main: hey_shavis_v3.onnx | Fallback: hey_shavis_v2.onnx. "
             f"Try Balanced/Sensitive (0.25–0.35) + AGC for quiet mics."
         )
         self._model_note.setWordWrap(True)
@@ -4076,7 +4076,7 @@ class WakeConfigOverlay(_HudOverlay):
         _, ph, lbl = resolve_wake_model(mc, self._custom_path)
         self._model_note.setText(
             f"Selected: '{ph}' ({lbl}). "
-            f"Pipeline: hey_shavis_v3.onnx (Main, once trained) -> hey_shavis_v2.onnx (Fallback). "
+            f"Main: hey_shavis_v3.onnx | Fallback: hey_shavis_v2.onnx. "
             f"Recommended threshold: 0.25–0.35 with Wake Auto-Gain ON."
         )
         if self._test_det is not None:
