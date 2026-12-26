@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from core.paths import data, is_compiled, pip_install_argv, resource
+from core.paths import app_dir, data, is_compiled, pip_install_argv, resource
 
 CUSTOM_WAKE_WORD = "Hey Shavis"
 WAKE_MODEL_PRIMARY_NAME = "hey_shavis_v3.onnx"
@@ -76,23 +76,66 @@ def _phrase_for_model(model_id_or_path: str) -> str:
     return cleaned.title() if cleaned else CUSTOM_WAKE_WORD
 
 
-def _oww_models_dir() -> Path | None:
+def _oww_search_dirs() -> list[Path]:
+    """Candidate directories that may hold OpenWakeWord base ONNX/TFLite feature extractors."""
+    dirs: list[Path] = []
     try:
         import openwakeword
         d = Path(openwakeword.__file__).resolve().parent / "resources" / "models"
-        return d if d.is_dir() else None
+        if d.is_dir():
+            dirs.append(d)
     except Exception:
-        return None
+        pass
+    for base in (
+        app_dir() / "openwakeword" / "resources" / "models",
+        app_dir() / "dist" / "SHAVIS" / "openwakeword" / "resources" / "models",
+        data("models"),
+        resource("models"),
+    ):
+        if base.is_dir() and base not in dirs:
+            dirs.append(base)
+    return dirs
+
+
+def _oww_models_dir() -> Path | None:
+    for d in _oww_search_dirs():
+        if (any(d.glob("melspectrogram*.onnx")) or any(d.glob("melspectrogram*.tflite"))) and (
+            any(d.glob("embedding_model*.onnx")) or any(d.glob("embedding_model*.tflite"))
+        ):
+            return d
+    dirs = _oww_search_dirs()
+    return dirs[0] if dirs else None
+
+
+def _resolve_oww_feature_paths() -> tuple[str | None, str | None]:
+    """Find explicit paths to melspectrogram.onnx & embedding_model.onnx (supports relocated site-packages)."""
+    mel_path: str | None = None
+    emb_path: str | None = None
+    for d in _oww_search_dirs():
+        if mel_path is None:
+            cand = d / "melspectrogram.onnx"
+            if cand.is_file():
+                mel_path = str(cand)
+        if emb_path is None:
+            cand = d / "embedding_model.onnx"
+            if cand.is_file():
+                emb_path = str(cand)
+        if mel_path and emb_path:
+            break
+    return mel_path, emb_path
 
 
 def _has_oww_base_features() -> bool:
-    """True when OpenWakeWord's melspectrogram & embedding ONNX feature extractors exist."""
-    d = _oww_models_dir()
-    if d is None:
-        return False
-    has_mel = any(d.glob("melspectrogram*.onnx")) or any(d.glob("melspectrogram*.tflite"))
-    has_emb = any(d.glob("embedding_model*.onnx")) or any(d.glob("embedding_model*.tflite"))
-    return bool(has_mel and has_emb)
+    """True when OpenWakeWord's melspectrogram & embedding feature extractors exist."""
+    mel_path, emb_path = _resolve_oww_feature_paths()
+    if mel_path and emb_path:
+        return True
+    for d in _oww_search_dirs():
+        has_mel = any(d.glob("melspectrogram*.onnx")) or any(d.glob("melspectrogram*.tflite"))
+        has_emb = any(d.glob("embedding_model*.onnx")) or any(d.glob("embedding_model*.tflite"))
+        if has_mel and has_emb:
+            return True
+    return False
 
 
 def resolve_wake_models(model_choice: str = "auto", custom_path: str = "") -> tuple[list[str], str, str]:
@@ -311,7 +354,13 @@ class WakeWordDetector:
             model_paths, phrase, label = resolve_wake_models(
                 self._model_choice, self._custom_model_path
             )
-            self._model = Model(wakeword_models=model_paths, inference_framework="onnx")
+            oww_kwargs: dict = {"wakeword_models": model_paths, "inference_framework": "onnx"}
+            mel_path, emb_path = _resolve_oww_feature_paths()
+            if mel_path:
+                oww_kwargs["melspec_model_path"] = mel_path
+            if emb_path:
+                oww_kwargs["embedding_model_path"] = emb_path
+            self._model = Model(**oww_kwargs)
             self._active_phrase = phrase
             self._active_model_label = label
             ACTIVE_WAKE_WORD = phrase

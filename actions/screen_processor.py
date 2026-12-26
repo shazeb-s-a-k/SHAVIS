@@ -99,6 +99,19 @@ def _capture_screen() -> tuple[bytes, str]:
     if not _MSS:
         raise RuntimeError("mss is not installed. Run: pip install mss")
 
+    try:
+        from core import screenview
+        from memory.config_manager import is_app_shielded
+        app, title, _, _ = screenview._foreground()
+        if is_app_shielded(app, title):
+            raise PermissionError(
+                f"SI Privacy Shield blocked screen capture of protected window '{app or title}'."
+            )
+    except PermissionError:
+        raise
+    except Exception:
+        pass
+
     with mss.mss() as sct:
         monitors = sct.monitors          # [0] = all combined, [1..n] = real screens
         target   = monitors[1] if len(monitors) > 1 else monitors[0]

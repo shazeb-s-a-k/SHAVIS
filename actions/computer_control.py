@@ -461,6 +461,17 @@ def _close_app(app_name: str, confirmed_index: int | None = None) -> str:
 
 
 def _screen_find(description: str) -> tuple[int, int] | None:
+    # Fast, pixel-accurate UI Automation lookup before calling multimodal screenshot API
+    try:
+        from actions.desktop_pilot import _find_element_in_view
+        from core import screenview
+        view = screenview.look(budget_s=1.2, allow_ocr=False)
+        el = _find_element_in_view(view, description=description)
+        if el is not None:
+            return el.center()
+    except Exception:
+        pass
+
     api_key = _get_api_key()
     if not api_key:
         print("[ComputerControl] ⚠️ No API key for screen_find")
@@ -570,11 +581,44 @@ def computer_control(
     try:
 
         if action == "type":
-            return _type(params.get("text", ""))
+            txt = params.get("text", "")
+            from core import pilot_safety
+            from memory.config_manager import get_pilot_config
+            cfg = get_pilot_config()
+            v, r = pilot_safety.evaluate_action_safety(
+                "type",
+                text=txt,
+                confirmations=cfg.get("safety_confirmations", True),
+                password_shield=cfg.get("password_shield", True),
+            )
+            if v == "deny":
+                return r
+            if v == "confirm":
+                return pilot_safety.defer_action_for_confirmation(
+                    "cc_type_newline", "Confirm multiline type", r, lambda: _type(txt), player=player
+                )
+            return _type(txt)
 
         if action == "smart_type":
+            txt = params.get("text", "")
+            from core import pilot_safety
+            from memory.config_manager import get_pilot_config
+            cfg = get_pilot_config()
+            v, r = pilot_safety.evaluate_action_safety(
+                "smart_type",
+                text=txt,
+                confirmations=cfg.get("safety_confirmations", True),
+                password_shield=cfg.get("password_shield", True),
+            )
+            if v == "deny":
+                return r
+            if v == "confirm":
+                return pilot_safety.defer_action_for_confirmation(
+                    "cc_smart_type", "Confirm multiline paste/type", r,
+                    lambda: _smart_type(txt, clear_first=params.get("clear_first", True)), player=player
+                )
             return _smart_type(
-                params.get("text", ""),
+                txt,
                 clear_first=params.get("clear_first", True),
             )
 

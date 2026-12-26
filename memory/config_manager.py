@@ -218,6 +218,89 @@ def save_push_to_talk_enabled(enabled: bool) -> None:
     _save_flag("push_to_talk_enabled", enabled)
 
 
+PILOT_MODES = ("drive", "guide", "background")
+PILOT_SPEEDS = ("slow", "normal", "fast")
+
+
+def _normalize_pilot_config(raw: dict | None) -> dict:
+    cfg = {
+        "mode": "drive",
+        "mouse_speed": "normal",
+        "overlay_enabled": True,
+        "pause_on_user_input": True,
+        "double_esc_stop": True,
+        "safety_confirmations": True,
+        "password_shield": True,
+        "verify_steps": True,
+        "custom_instructions": "",
+        "private_apps": [],
+    }
+    if not isinstance(raw, dict):
+        return cfg
+    m = str(raw.get("mode") or "drive").strip().lower()
+    cfg["mode"] = m if m in PILOT_MODES else "drive"
+    sp = str(raw.get("mouse_speed") or "normal").strip().lower()
+    cfg["mouse_speed"] = sp if sp in PILOT_SPEEDS else "normal"
+    for bkey in (
+        "overlay_enabled",
+        "pause_on_user_input",
+        "double_esc_stop",
+        "safety_confirmations",
+        "password_shield",
+        "verify_steps",
+    ):
+        if bkey in raw:
+            cfg[bkey] = bool(raw[bkey])
+    if "custom_instructions" in raw:
+        cfg["custom_instructions"] = str(raw.get("custom_instructions") or "").strip()[:1200]
+    if "private_apps" in raw:
+        apps_raw = raw.get("private_apps")
+        if isinstance(apps_raw, str):
+            apps_raw = [x.strip() for x in apps_raw.split(",")]
+        if isinstance(apps_raw, list):
+            cleaned = []
+            seen = set()
+            for item in apps_raw:
+                s = str(item or "").strip()
+                if s and s.lower() not in seen:
+                    seen.add(s.lower())
+                    cleaned.append(s[:80])
+            cfg["private_apps"] = cleaned[:30]
+    return cfg
+
+
+def get_pilot_config() -> dict:
+    """Return normalized SI Desktop Pilot & Privacy Shield settings."""
+    data = load_api_keys()
+    return _normalize_pilot_config(data.get("pilot_config"))
+
+
+def save_pilot_config(**fields) -> dict:
+    """Persist one or more SI Desktop Pilot settings cleanly into api_keys.json."""
+    ensure_config_dir()
+    data: dict = {}
+    if CONFIG_FILE.exists():
+        try:
+            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            data = {}
+    cur = _normalize_pilot_config(data.get("pilot_config"))
+    cur.update(fields)
+    norm = _normalize_pilot_config(cur)
+    data["pilot_config"] = norm
+    CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
+    return norm
+
+
+def is_app_shielded(app_name: str = "", window_title: str = "") -> bool:
+    """True when the given process/title matches a user-protected Private App."""
+    priv = get_pilot_config().get("private_apps") or []
+    if not priv:
+        return False
+    hay = f"{app_name or ''} {window_title or ''}".lower()
+    return any(p.lower() in hay for p in priv if p)
+
+
 HUD_STYLES = ("face", "deck", "core")
 
 

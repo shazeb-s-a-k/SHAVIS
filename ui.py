@@ -4214,6 +4214,232 @@ class WakeConfigOverlay(_HudOverlay):
         self.hide()
 
 
+class DesktopPilotOverlay(_HudOverlay):
+    """SI Desktop Pilot, Visual Guide & Safety Control Panel."""
+
+    _OW = 560
+
+    def __init__(self, parent=None, on_log=None):
+        super().__init__(parent)
+        self._on_log = on_log
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"""
+            DesktopPilotOverlay {{
+                background: rgba(0, 6, 10, 246);
+                border: 1px solid {C.BORDER_B};
+                border-radius: 6px;
+            }}
+            QLabel {{ color: {C.TEXT}; background: transparent; }}
+            QCheckBox {{ color: {C.TEXT}; font-family: 'Segoe UI'; font-size: 9pt; spacing: 6px; }}
+            QLineEdit, QTextEdit {{
+                background: #020b12; color: {C.WHITE};
+                border: 1px solid {C.BORDER}; border-radius: 4px;
+                padding: 5px 8px; font-family: 'Consolas'; font-size: 9pt;
+            }}
+        """)
+        self.setFixedWidth(self._OW)
+
+        from memory.config_manager import get_pilot_config
+        cfg = get_pilot_config()
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 16, 20, 16)
+        lay.setSpacing(10)
+
+        hdr = QLabel("◈  SI DESKTOP PILOT & VISUAL GUIDE")
+        hdr.setFont(QFont("Courier New", 11, QFont.Weight.Bold))
+        hdr.setStyleSheet(f"color: {C.PRI};")
+        lay.addWidget(hdr)
+
+        sub = QLabel(
+            "Configure how SHAVIS sees, points on screen (Guide Mode), acts in background apps, "
+            "or automates desktop workflows with Esc x2 emergency stop."
+        )
+        sub.setWordWrap(True)
+        sub.setFont(QFont("Segoe UI", 8))
+        sub.setStyleSheet(f"color: {C.TEXT_MED};")
+        lay.addWidget(sub)
+
+        # Mode & Mouse Speed row
+        sel_row = QHBoxLayout(); sel_row.setSpacing(12)
+        m_box_w = QVBoxLayout(); m_box_w.setSpacing(3)
+        m_lbl = QLabel("OPERATION MODE")
+        m_lbl.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        m_lbl.setStyleSheet(f"color: {C.PRI_DIM};")
+        m_box_w.addWidget(m_lbl)
+        self._mode_box = QComboBox()
+        self._mode_box.setStyleSheet(
+            f"QComboBox {{ background: #020b12; color: {C.WHITE}; border: 1px solid {C.BORDER_B}; padding: 4px 8px; }}"
+        )
+        self._mode_box.addItem("Drive (Interactive Mouse & Keyboard)", "drive")
+        self._mode_box.addItem("Guide Only (Point & Highlight — Never Clicks)", "guide")
+        self._mode_box.addItem("Background (UIA App Controls — No Cursor Move)", "background")
+        idx = self._mode_box.findData(cfg.get("mode", "drive"))
+        if idx >= 0:
+            self._mode_box.setCurrentIndex(idx)
+        m_box_w.addWidget(self._mode_box)
+        sel_row.addLayout(m_box_w, 2)
+
+        sp_box_w = QVBoxLayout(); sp_box_w.setSpacing(3)
+        sp_lbl = QLabel("MOUSE SPEED")
+        sp_lbl.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        sp_lbl.setStyleSheet(f"color: {C.PRI_DIM};")
+        sp_box_w.addWidget(sp_lbl)
+        self._speed_box = QComboBox()
+        self._speed_box.setStyleSheet(
+            f"QComboBox {{ background: #020b12; color: {C.WHITE}; border: 1px solid {C.BORDER_B}; padding: 4px 8px; }}"
+        )
+        self._speed_box.addItem("Slow (Easy to follow/steer)", "slow")
+        self._speed_box.addItem("Normal (Balanced)", "normal")
+        self._speed_box.addItem("Fast (Max speed)", "fast")
+        sidx = self._speed_box.findData(cfg.get("mouse_speed", "normal"))
+        if sidx >= 0:
+            self._speed_box.setCurrentIndex(sidx)
+        sp_box_w.addWidget(self._speed_box)
+        sel_row.addLayout(sp_box_w, 1)
+        lay.addLayout(sel_row)
+
+        # Safeguards & Feature Toggles
+        t_lbl = QLabel("CONTROLS & SAFETY SAFEGUARDS")
+        t_lbl.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        t_lbl.setStyleSheet(f"color: {C.PRI_DIM};")
+        lay.addWidget(t_lbl)
+
+        self._chk_overlay = QCheckBox("On-screen visual guide overlays (circle, arrow, box, #ID badges)")
+        self._chk_overlay.setChecked(cfg.get("overlay_enabled", True))
+        lay.addWidget(self._chk_overlay)
+
+        self._chk_yield = QCheckBox("Pause immediately when you move the mouse or click (User Takeover)")
+        self._chk_yield.setChecked(cfg.get("pause_on_user_input", True))
+        lay.addWidget(self._chk_yield)
+
+        self._chk_esc = QCheckBox("Emergency Stop Kill-Switch (Press Esc twice within 1s)")
+        self._chk_esc.setChecked(cfg.get("double_esc_stop", True))
+        lay.addWidget(self._chk_esc)
+
+        self._chk_confirm = QCheckBox("Ask before high-stakes actions (Send, Delete, Pay, Submit)")
+        self._chk_confirm.setChecked(cfg.get("safety_confirmations", True))
+        lay.addWidget(self._chk_confirm)
+
+        self._chk_pwd = QCheckBox("Password Field Shield (Block reading or typing into password fields)")
+        self._chk_pwd.setChecked(cfg.get("password_shield", True))
+        lay.addWidget(self._chk_pwd)
+
+        self._chk_verify = QCheckBox("Verify screen state after every step during multi-step tasks")
+        self._chk_verify.setChecked(cfg.get("verify_steps", True))
+        lay.addWidget(self._chk_verify)
+
+        # Privacy-Shielded Apps
+        p_lbl = QLabel("PRIVACY-SHIELDED APPS (Comma-separated — blocked from vision/UIA):")
+        p_lbl.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        p_lbl.setStyleSheet(f"color: {C.PRI_DIM};")
+        lay.addWidget(p_lbl)
+        self._priv_edit = QLineEdit(", ".join(cfg.get("private_apps") or []))
+        self._priv_edit.setPlaceholderText("e.g. 1password, bitwarden, chase, incognito")
+        lay.addWidget(self._priv_edit)
+
+        # Custom Instructions
+        i_lbl = QLabel("CUSTOM PILOT INSTRUCTIONS (Rules followed during desktop tasks):")
+        i_lbl.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        i_lbl.setStyleSheet(f"color: {C.PRI_DIM};")
+        lay.addWidget(i_lbl)
+        self._instr_edit = QTextEdit()
+        self._instr_edit.setFixedHeight(62)
+        self._instr_edit.setPlainText(cfg.get("custom_instructions") or "")
+        self._instr_edit.setPlaceholderText("e.g. Always open links in Chrome; never modify system files without asking...")
+        lay.addWidget(self._instr_edit)
+
+        # Quick Test Tools Row
+        u_row = QHBoxLayout(); u_row.setSpacing(8)
+        insp_btn = QPushButton("⌖  INSPECT FRONT WINDOW (#IDs)")
+        insp_btn.setFixedHeight(28)
+        insp_btn.setFont(QFont("Courier New", 8))
+        insp_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        insp_btn.setStyleSheet(f"QPushButton {{ background: #041520; color: {C.PRI}; border: 1px solid {C.BORDER_B}; border-radius: 3px; }} QPushButton:hover {{ border-color: {C.PRI}; }}")
+        insp_btn.clicked.connect(self._quick_inspect)
+        u_row.addWidget(insp_btn, 1)
+
+        clr_btn = QPushButton("✕  CLEAR OVERLAYS")
+        clr_btn.setFixedHeight(28)
+        clr_btn.setFont(QFont("Courier New", 8))
+        clr_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        clr_btn.setStyleSheet(f"QPushButton {{ background: #041520; color: {C.TEXT_MED}; border: 1px solid {C.BORDER}; border-radius: 3px; }} QPushButton:hover {{ color: {C.WHITE}; border-color: {C.BORDER_B}; }}")
+        clr_btn.clicked.connect(self._clear_overlays)
+        u_row.addWidget(clr_btn, 1)
+        lay.addLayout(u_row)
+
+        self._status_lbl = QLabel("")
+        self._status_lbl.setFont(QFont("Consolas", 8))
+        self._status_lbl.setStyleSheet(f"color: {C.GREEN};")
+        lay.addWidget(self._status_lbl)
+
+        # Save / Close
+        b_row = QHBoxLayout(); b_row.setSpacing(8)
+        save_btn = QPushButton("▸  SAVE && APPLY")
+        save_btn.setFixedHeight(32)
+        save_btn.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
+        save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        save_btn.setStyleSheet(f"QPushButton {{ background: transparent; color: {C.PRI}; border: 1px solid {C.PRI_DIM}; border-radius: 3px; }} QPushButton:hover {{ background: {C.PRI_GHO}; border-color: {C.PRI}; }}")
+        save_btn.clicked.connect(self._apply)
+        b_row.addWidget(save_btn, 2)
+
+        close_btn = QPushButton("CLOSE")
+        close_btn.setFixedHeight(32)
+        close_btn.setFont(QFont("Courier New", 9))
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_btn.setStyleSheet(f"QPushButton {{ background: transparent; color: {C.TEXT_MED}; border: 1px solid {C.BORDER}; border-radius: 3px; }} QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}")
+        close_btn.clicked.connect(self.hide)
+        b_row.addWidget(close_btn, 1)
+        lay.addLayout(b_row)
+
+    def _quick_inspect(self):
+        try:
+            self.hide()
+            QTimer.singleShot(250, self._run_inspect)
+        except Exception as e:
+            self._status_lbl.setText(f"Inspect failed: {e}")
+
+    def _run_inspect(self):
+        try:
+            from actions.desktop_pilot import desktop_pilot
+            res = desktop_pilot({"action": "inspect_screen", "show_marks": True, "seconds": 6.0})
+            first_line = res.splitlines()[0] if res else "Inspected."
+            if callable(self._on_log):
+                self._on_log(f"SYS: Desktop Pilot inspected -> {first_line}")
+        except Exception as e:
+            if callable(self._on_log):
+                self._on_log(f"SYS: Desktop Pilot inspect error: {e}")
+
+    def _clear_overlays(self):
+        try:
+            from core import hud_overlay
+            hud_overlay.clear()
+            self._status_lbl.setText("Cleared all desktop overlays.")
+        except Exception as e:
+            self._status_lbl.setText(f"Clear error: {e}")
+
+    def _apply(self):
+        from memory.config_manager import save_pilot_config
+        saved = save_pilot_config(
+            mode=self._mode_box.currentData() or "drive",
+            mouse_speed=self._speed_box.currentData() or "normal",
+            overlay_enabled=self._chk_overlay.isChecked(),
+            pause_on_user_input=self._chk_yield.isChecked(),
+            double_esc_stop=self._chk_esc.isChecked(),
+            safety_confirmations=self._chk_confirm.isChecked(),
+            password_shield=self._chk_pwd.isChecked(),
+            verify_steps=self._chk_verify.isChecked(),
+            private_apps=self._priv_edit.text(),
+            custom_instructions=self._instr_edit.toPlainText(),
+        )
+        if callable(self._on_log):
+            self._on_log(
+                f"SYS: Desktop Pilot config updated (mode={saved['mode']}, speed={saved['mouse_speed']}, "
+                f"overlay={saved['overlay_enabled']}, esc_x2={saved['double_esc_stop']})."
+            )
+        self.hide()
+
+
 class MemoryOverlay(_HudOverlay):
     """Everything SHAVIS has stored about you, and when it learned it.
 
@@ -5825,6 +6051,8 @@ class MainWindow(QMainWindow):
             self._centre_overlay(self._appearance_overlay)
         if getattr(self, '_providers_overlay', None) and self._providers_overlay.isVisible():
             self._centre_overlay(self._providers_overlay)
+        if getattr(self, '_pilot_overlay_panel', None) and self._pilot_overlay_panel.isVisible():
+            self._centre_overlay(self._pilot_overlay_panel)
         self._fit_video()
         QTimer.singleShot(0, self._update_connectors)
     def _update_metrics(self):
@@ -6589,6 +6817,14 @@ class MainWindow(QMainWindow):
         prov_btn.setStyleSheet(_BTN_STYLE_DIM)
         prov_btn.clicked.connect(lambda: (self._toggle_drawer(False), self._open_providers()))
         lay.addWidget(prov_btn)
+
+        pilot_btn = QPushButton("◈  DESKTOP PILOT")
+        pilot_btn.setFixedHeight(26)
+        pilot_btn.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        pilot_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        pilot_btn.setStyleSheet(_BTN_STYLE_PRI)
+        pilot_btn.clicked.connect(lambda: (self._toggle_drawer(False), self._open_desktop_pilot()))
+        lay.addWidget(pilot_btn)
 
         self._brief_btn = QPushButton()
         self._brief_btn.setFixedHeight(26)
@@ -8217,6 +8453,10 @@ class MainWindow(QMainWindow):
         ov.test_pause_changed.connect(self._on_mic_test_pause)
         self._centre_overlay(ov)
         self._wake_cfg_overlay = ov
+    def _open_desktop_pilot(self):
+        ov = DesktopPilotOverlay(parent=self.centralWidget(), on_log=self._log.append_log)
+        self._centre_overlay(ov)
+        self._pilot_overlay_panel = ov
     def _on_wake_config_applied(self, cfg: dict):
         self._log.append_log(
             f"SYS: Wake config updated (model={cfg.get('model')}, threshold={cfg.get('threshold'):.2f}, agc={cfg.get('wake_agc')})."
@@ -8501,6 +8741,12 @@ class MainWindow(QMainWindow):
             "desc": "Configure Gemini Live vs local/custom LLM, STT & TTS pipeline",
             "cat": "SYSTEM",
             "callback": self._open_providers,
+        })
+        actions.append({
+            "title": "◈ SI Desktop Pilot & Visual Guide",
+            "desc": "Drive / Guide / Background modes, mouse speed, Esc x2 kill-switch & privacy shield",
+            "cat": "CONTROL",
+            "callback": self._open_desktop_pilot,
         })
         actions.append({
             "title": "🔒 Lock SHAVIS Now [Ctrl+L]",
@@ -8930,6 +9176,11 @@ class ShavisUI:
         if ico_path is not None:
             self._app.setWindowIcon(QIcon(str(ico_path)))
         self._win = MainWindow(face_path)
+        try:
+            from core import hud_overlay
+            hud_overlay.attach(self._win)
+        except Exception as _he:
+            print(f"[HUDOverlay] attach skipped: {_he}")
         self.root = _RootShim(self._app)
         self._win.show()
         _apply_win32_window_icon(self._win, ico_path or getattr(self._win, "_ico_path", None))
