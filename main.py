@@ -115,6 +115,7 @@ from memory.memory_manager import (
 # system_status).
 from actions.screen_processor  import (
     _capture_camera, _capture_screen, _capture_whiteboard, _capture_scanner,
+    _capture_learning,
 )
 from actions.system_monitor    import SystemMonitor, get_system_status
 from actions.proactive         import ProactiveEngine
@@ -433,6 +434,7 @@ TOOL_DECLARATIONS = [
                     "type": "STRING",
                     "description": (
                         "'screen' to capture display, 'camera' for webcam, 'whiteboard' for whiteboard, "
+                        "'learning' for Smart Learning annotated page, "
                         "'scanner' to scan & read from the connected hardware document scanner, or "
                         "'last_scan' to read the document just scanned in Smart Learning. Default: 'screen'"
                     ),
@@ -1589,6 +1591,10 @@ class ShavisLive:
                             img_b, mime_t = await loop.run_in_executor(None, _capture_whiteboard)
                             print(f"[Vision] 📝 Whiteboard: {len(img_b):,} bytes")
                             _stall = "whiteboard"
+                        elif angle in ("learning", "smart_learning"):
+                            img_b, mime_t = await loop.run_in_executor(None, _capture_learning)
+                            print(f"[Vision] 📚 Smart Learning: {len(img_b):,} bytes")
+                            _stall = "smart learning"
                         elif angle in ("scanner", "scan", "last_scan"):
                             img_b, mime_t = await loop.run_in_executor(
                                 None, _capture_scanner, angle == "last_scan"
@@ -1883,10 +1889,12 @@ class ShavisLive:
         # face in the middle of it — got read as a photo of the user. What the
         # label *means* is explained once, in the generated [SELF] block.
         _src_labels = {
-            "camera":     "[IMAGE SOURCE: WEBCAM]",
-            "whiteboard": "[IMAGE SOURCE: INTERACTIVE WHITEBOARD]",
-            "scanner":    "[IMAGE SOURCE: HARDWARE SCANNER — read and analyze the scanned page accurately]",
-            "last_scan":  "[IMAGE SOURCE: HARDWARE SCANNER — read and analyze the scanned page accurately]",
+            "camera":         "[IMAGE SOURCE: WEBCAM]",
+            "whiteboard":     "[IMAGE SOURCE: INTERACTIVE WHITEBOARD — read and analyze the current handwriting/drawings accurately]",
+            "learning":       "[IMAGE SOURCE: SMART LEARNING CANVAS — read the PDF/scan and pen annotations accurately]",
+            "smart_learning": "[IMAGE SOURCE: SMART LEARNING CANVAS — read the PDF/scan and pen annotations accurately]",
+            "scanner":        "[IMAGE SOURCE: HARDWARE SCANNER — read and analyze the scanned page accurately]",
+            "last_scan":      "[IMAGE SOURCE: HARDWARE SCANNER — read and analyze the scanned page accurately]",
         }
         src = _src_labels.get(angle, "[IMAGE SOURCE: SCREEN CAPTURE]")
         await self.session.send_client_content(

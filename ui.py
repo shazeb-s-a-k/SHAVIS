@@ -5557,6 +5557,10 @@ class MainWindow(QMainWindow):
         self._clipboard_panel = ClipboardPanel(self.centralWidget())
         self._clipboard_panel.action_requested.connect(self._on_clipboard_action)
         QApplication.clipboard().dataChanged.connect(self._on_clipboard_changed)
+        self._last_bridge_id = ""
+        self._bridge_timer = QTimer(self)
+        self._bridge_timer.timeout.connect(self._poll_ui_bridge)
+        self._bridge_timer.start(900)
         self._lock_screen = LockScreen(self.centralWidget())
         self._overlay: SetupOverlay | None = None
         self._command_palette_overlay: CommandPaletteOverlay | None = None
@@ -9004,6 +9008,46 @@ class MainWindow(QMainWindow):
 
     def _launch_whiteboard_ui(self):
         self._spawn_plugin_ui("_whiteboard_ui.py")
+
+    def _poll_ui_bridge(self):
+        """Background UI-to-UI IPC watcher syncing Smart Learning & Whiteboard directly to HUD."""
+        try:
+            from core.paths import plugin_data
+            bf = plugin_data("ui_bridge.json")
+            if not bf.is_file():
+                return
+            payload = json.loads(bf.read_text(encoding="utf-8"))
+            bid = str(payload.get("id") or "")
+            if not bid or bid == getattr(self, "_last_bridge_id", ""):
+                return
+            # Ignore stale bridge events older than 30 seconds
+            ts = float(payload.get("ts") or 0.0)
+            if ts and (time.time() - ts) > 30.0:
+                self._last_bridge_id = bid
+                return
+            self._last_bridge_id = bid
+            kind = str(payload.get("type") or "")
+            if kind in ("learning_image", "whiteboard_sync"):
+                fpath = str(payload.get("path") or "").strip()
+                if fpath and os.path.isfile(fpath) and hasattr(self, "_drop_zone"):
+                    self._drop_zone._set_file(fpath)
+                    self._log.append_log(f"SYNC: Background {kind.replace('_', ' ')} attached -> {os.path.basename(fpath)}")
+                prompt = str(payload.get("prompt") or "").strip()
+                if prompt and self.on_text_command:
+                    threading.Thread(target=self.on_text_command, args=(prompt,), daemon=True).start()
+            elif kind == "learning_text":
+                txt = str(payload.get("text") or "").strip()
+                if txt:
+                    self._log.append_log(f"SYNC: Smart Learning selection synced ({len(txt)} chars).")
+                    if self.on_text_command:
+                        msg = (
+                            "[SYSTEM CONTEXT: The user clicked 'Send Text to SHAVIS AI' from Smart Learning Studio "
+                            f"with this passage:\n{txt[:3500]}\nPlease read/explain it cleanly.]"
+                        )
+                        threading.Thread(target=self.on_text_command, args=(msg,), daemon=True).start()
+        except Exception:
+            pass
+
     # ── Clipboard intelligence ───────────────────────────────────────────────────
     def _on_clipboard_changed(self):
         try:

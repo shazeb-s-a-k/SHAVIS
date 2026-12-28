@@ -4,7 +4,10 @@ plugins/_whiteboard_ui.py — SHAVIS SI Interactive Whiteboard Studio
 from __future__ import annotations
 
 import json
+import os
 import sys
+import time
+import uuid
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -99,6 +102,11 @@ class Whiteboard(QMainWindow):
         self.timer.timeout.connect(self.poll_state)
         self.timer.start(200)
 
+        self._snap_timer = QTimer(self)
+        self._snap_timer.setSingleShot(True)
+        self._snap_timer.timeout.connect(self.save_snapshot)
+        QTimer.singleShot(80, self.save_snapshot)
+
     def init_ui(self):
         p = self._pal
         cw = QWidget()
@@ -177,6 +185,13 @@ class Whiteboard(QMainWindow):
         btn_undo.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_undo.clicked.connect(self.undo_stroke)
         t_lay.addWidget(btn_undo)
+
+        btn_sync = QPushButton("🧠 Sync to SHAVIS")
+        btn_sync.setToolTip("Push current whiteboard drawing directly to SHAVIS HUD even while in background")
+        btn_sync.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_sync.setStyleSheet(f"background: {p['PRI_GHO']}; color: {p['WHITE']}; border: 1px solid {p['PRI']};")
+        btn_sync.clicked.connect(self.sync_to_shavis)
+        t_lay.addWidget(btn_sync)
 
         btn_clear = QPushButton("🗑 Clear")
         btn_clear.setObjectName("SiDanger")
@@ -258,32 +273,68 @@ class Whiteboard(QMainWindow):
             it = self.scene.addLine(self.last_point.x(), self.last_point.y(), pos.x(), pos.y(), pen)
             self._cur_stroke.append(it)
             self.last_point = pos
+            if not self._snap_timer.isActive():
+                self._snap_timer.start(450)
         else:
             super(VerticalCanvas, self.view).mouseMoveEvent(event)
 
     def save_snapshot(self):
         rect = self.scene.itemsBoundingRect()
-        if rect.isNull() or rect.width() == 0:
-            rect = QRectF(0, 0, 1000, 700)
-        pad = 50
-        rect = rect.adjusted(-pad, -pad, pad, pad)
+        if rect.isNull() or rect.width() == 0 or rect.height() == 0:
+            rect = QRectF(0, 0, 1280, 760)
+        else:
+            pad = 70
+            rect = rect.adjusted(-pad, -pad, pad, pad)
+            if rect.width() < 800:
+                dx = (800 - rect.width()) * 0.5
+                rect = rect.adjusted(-dx, 0, dx, 0)
+            if rect.height() < 500:
+                dy = (500 - rect.height()) * 0.5
+                rect = rect.adjusted(0, -dy, 0, dy)
         pixmap = QPixmap(int(rect.width()), int(rect.height()))
         pixmap.fill(QColor(self._pal["BG"]))
         painter = QPainter(pixmap)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.scene.render(painter, QRectF(0, 0, rect.width(), rect.height()), rect)
         painter.end()
-        pixmap.save(str(STATE_FILE.with_name("whiteboard_snapshot.jpg")), "JPG")
+        snap_path = STATE_FILE.with_name("whiteboard_snapshot.jpg")
+        tmp_path = STATE_FILE.with_name("whiteboard_snapshot.tmp.jpg")
+        pixmap.save(str(tmp_path), "JPG", 92)
+        try:
+            os.replace(tmp_path, snap_path)
+        except Exception:
+            pixmap.save(str(snap_path), "JPG", 92)
 
     def _mouse_release(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self.drawing = False
+            if not self._cur_stroke and self.last_point is not None:
+                pen = QPen(QColor(self._pal["BG"]), self.current_width * 5) if self.eraser_mode else QPen(self.current_color, self.current_width)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                it = self.scene.addLine(self.last_point.x(), self.last_point.y(), self.last_point.x() + 0.5, self.last_point.y() + 0.5, pen)
+                self._cur_stroke.append(it)
             if self._cur_stroke:
                 self._stroke_groups.append(self._cur_stroke)
                 self._cur_stroke = []
             self.save_snapshot()
         else:
             super(VerticalCanvas, self.view).mouseReleaseEvent(event)
+
+    def sync_to_shavis(self):
+        self.save_snapshot()
+        snap_path = STATE_FILE.with_name("whiteboard_snapshot.jpg")
+        bridge_file = STATE_FILE.with_name("ui_bridge.json")
+        payload = {
+            "id": uuid.uuid4().hex[:10],
+            "type": "whiteboard_sync",
+            "path": str(snap_path),
+            "ts": time.time(),
+            "prompt": "Look at my whiteboard drawing and read/explain what I wrote.",
+        }
+        tmp = STATE_FILE.with_name("ui_bridge.tmp.json")
+        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        os.replace(tmp, bridge_file)
+        self.statusBar().showMessage("Synced whiteboard snapshot directly to SHAVIS HUD!", 3500)
 
     def clear_all(self):
         self.scene.clear()

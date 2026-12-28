@@ -68,18 +68,34 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
         try:
             data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
             text = (data.get("selection") or "").strip()
-            
+            snap_file = STATE_FILE.with_name("learning_snapshot.jpg")
+            has_snap = snap_file.is_file() and snap_file.stat().st_size > 200
+
             if not text:
-                return "Sir, there is no text highlighted in the dashboard. Please check the SYSTEM CONTEXT in the user's message to see if they attached a file instead, and explain that file directly."
-            
+                if has_snap:
+                    return (
+                        "No text selection was copied in Smart Learning Studio, BUT a live Smart Learning "
+                        "page/ink snapshot exists. Call screen_process(angle='learning') immediately to view "
+                        "the current PDF page and handwritten Pen/Highlighter notes."
+                    )
+                return (
+                    "Sir, there is no text highlighted in the dashboard. Check the SYSTEM CONTEXT in the "
+                    "user's message for an attached image/file, or call screen_process(angle='whiteboard') "
+                    "if they asked about the Whiteboard."
+                )
+
             data["pending"] = False
             STATE_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
-            
+
+            snap_hint = (
+                "\nNote: If the user also drew annotations/diagrams on the Smart Learning page, call screen_process(angle='learning') to see them."
+                if has_snap else ""
+            )
             return f"""The user has highlighted the following text/equation from the PDF:
 
 {text}
 
-CRITICAL INSTRUCTION: Analyze, explain, or solve this step-by-step. If the user asked you to explain it on the whiteboard, YOU MUST immediately use the 'interactive_whiteboard' tool to draw/write the breakdown visually on their screen!"""
+CRITICAL INSTRUCTION: Analyze, explain, or solve this step-by-step. If the user asked you to explain it on the whiteboard, YOU MUST immediately use the 'interactive_whiteboard' tool to draw/write the breakdown visually on their screen!{snap_hint}"""
         except Exception as e:
             return f"Sir, I encountered an error reading the dashboard state: {e}"
 

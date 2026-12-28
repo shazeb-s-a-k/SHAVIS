@@ -102,12 +102,70 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
 
     elif action == "read":
         _ensure_state()
+        snap_file = plugin_data("whiteboard_snapshot.jpg")
         try:
             items = json.loads(STATE_FILE.read_text(encoding="utf-8"))
-            if not items:
-                return "The whiteboard JSON memory is completely blank. If the user says they wrote or drew something, they drew it manually by hand on the screen! You CANNOT read hand-drawn scribbles through this tool. You MUST use the 'screen_process' tool (angle: whiteboard) immediately to look directly at the whiteboard canvas to see their handwriting."
-            return f"Whiteboard JSON contents: {json.dumps(items)}\n\nIMPORTANT INSTRUCTION: This JSON ONLY contains digitally typed shapes and text! It DOES NOT contain hand-drawn scribbles from the user! If the user says they wrote or drew something, they drew it by hand! You MUST use the 'screen_process' tool (angle: whiteboard) immediately to look directly at the whiteboard canvas to see their handwriting."
-        except Exception as e:
-            return f"Error reading whiteboard: {e}"
+        except Exception:
+            items = []
+
+        snap_exists = snap_file.is_file() and snap_file.stat().st_size > 200
+        snap_mtime = snap_file.stat().st_mtime if snap_exists else 0.0
+        state_mtime = STATE_FILE.stat().st_mtime if STATE_FILE.is_file() else 0.0
+
+        # Prioritize the live rendered whiteboard canvas (captures freehand ink + typed items)
+        if snap_exists:
+            ocr_note = ""
+            try:
+                from core import gemini
+                from google.genai import types as gtypes
+                img_bytes = snap_file.read_bytes()
+                resp = gemini.call(
+                    [
+                        gtypes.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"),
+                        (
+                            "Examine this live Interactive Whiteboard image carefully. "
+                            "Transcribe ALL handwritten text, numbers, formulas, diagrams, or shapes currently drawn on it accurately. "
+                            "If the canvas has only grid dots and nothing drawn/written, reply cleanly: BLANK_CANVAS."
+                        ),
+                    ],
+                    tier=gemini.FAST,
+                    timeout_ms=15_000,
+                )
+                if resp and (resp.text or "").strip():
+                    ocr_note = resp.text.strip()
+            except Exception:
+                ocr_note = ""
+
+            if ocr_note:
+                if "BLANK_CANVAS" in ocr_note.upper():
+                    return (
+                        "The live Interactive Whiteboard canvas currently appears blank (nothing written or drawn yet). "
+                        "You may also call screen_process(angle='whiteboard') to verify visually."
+                    )
+                return (
+                    f"LIVE WHITEBOARD CONTENTS (read directly from live canvas):\n{ocr_note}\n\n"
+                    f"You may also call screen_process(angle='whiteboard') if you want to inspect the visual layout directly."
+                )
+
+            # Fallback if fast vision helper wasn't available: avoid stale old JSON!
+            if items and state_mtime > snap_mtime + 2.0:
+                return (
+                    f"Whiteboard digital JSON contents: {json.dumps(items)}\n"
+                    "Also call screen_process(angle='whiteboard') to inspect any freehand ink on the board."
+                )
+            return (
+                "A live handwritten whiteboard snapshot exists on disk. Call screen_process(angle='whiteboard') "
+                "immediately to see what is drawn or written on the board right now."
+            )
+
+        if not items:
+            return (
+                "The whiteboard is currently blank. Ask the user to draw/write on the Whiteboard first, "
+                "or call screen_process(angle='whiteboard') once drawn."
+            )
+        return (
+            f"Saved digital whiteboard items: {json.dumps(items)}\n"
+            "Call screen_process(angle='whiteboard') to view the live visual canvas before answering."
+        )
 
     return f"Unknown action: {action}"

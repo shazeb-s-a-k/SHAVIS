@@ -72,23 +72,14 @@ SHAVIS natively supports both cloud intelligence (Gemini Live) and offline local
 
 ---
 
-## 6. Architecture & Directory Overview
+## 6. Distribution & Launch Files Overview
 
 ```
 SHAVIS/
-├── actions/          # System automation, shell commands, hotkeys, process monitoring
-├── config/           # App configuration, profiles, system settings
-├── core/             # AI core, audio capture, Gemini Live streaming, speech synthesis
-├── dashboard/        # HUD widgets, telemetry graphs, diagnostic panels
-├── memory/           # Persistent conversational memory, facts vector store
-├── models/           # Local models, vision weights, face meshes
-├── plugins/          # Extensible plugin system (30 auto-discovered plugins)
-├── skills/           # Bundled 3,700+ skill store database (`skills.db`)
-├── website/          # Vercel deployment web companion
-├── main.py           # Application entry point and orchestrator
-├── ui.py             # Holographic HUD canvas, PyQt6 multi-threaded UI
-├── SHAVIS.exe        # 1-Click standalone desktop executable
-├── setup.bat         # Automated environment provisioner
-├── start.bat         # One-click runtime launcher
-└── deploy_push.bat   # One-click Git push utility
+├── SHAVIS-Setup-x64.exe  # 1-Click Windows Installer
+├── SHAVIS.exe            # Standalone desktop executable / launcher
+├── setup.bat / setup.py  # Automated source environment setup
+├── start.bat             # Launch runtime from source
+├── deploy_push.bat       # One-click Git sync utility
+└── website/              # Vercel web companion
 ```

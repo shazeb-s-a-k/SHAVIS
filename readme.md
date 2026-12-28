@@ -7,9 +7,9 @@ A real-time voice & vision AI assistant that can hear, see, scan, speak, and con
 
 ## ✨ Overview
 
-**SHAVIS SI (Super Intelligence)** brings together a responsive, low-latency voice engine, a real-time **Three.js 3D Avatar** (`core/my avatar final.glb` with articulated jaw/teeth/tongue lip-sync and automatic `HoloAvatar` software fallback), an obsidian-glass **Multi-Theme HUD**, and an integrated **Skill Store (3,700+ workflows)** that SHAVIS can search and install for you by voice.
+**SHAVIS SI (Super Intelligence)** brings together a responsive, low-latency voice engine, a real-time **3D Avatar** with articulated lip-sync and automatic 2D software fallback, an obsidian-glass **Multi-Theme HUD**, an integrated **Skill Store (3,700+ workflows)** that SHAVIS can search and install for you by voice, and an **SI Desktop Pilot** with live visual guidance and background window controls.
 
-On top of voice conversation, SHAVIS sees your **Screen**, **Webcam**, **Whiteboard**, and **Hardware Document Scanner** (`WIA`), monitors **CPU / RAM / Network / GPU / Temperature** across **AMD, Intel, and NVIDIA** hardware, and preserves your active session context seamlessly across live transport refreshes.
+On top of voice conversation, SHAVIS sees your **Screen**, **Webcam**, **Whiteboard**, **Smart Learning Canvas**, and **Hardware Document Scanner** (`WIA`), monitors **CPU / RAM / Network / GPU / Temperature** across **AMD, Intel, and NVIDIA** hardware, and preserves your active session context seamlessly across live transport refreshes.
 
 ---
 
@@ -18,15 +18,16 @@ On top of voice conversation, SHAVIS sees your **Screen**, **Webcam**, **Whitebo
 ### Core Intelligence & Avatar
 | Feature | Description |
 |---|---|
-| 🧑‍🎤 **3D Three.js Avatar** | Articulated 3D GLB head (`core/avatar_viewer.html`) with studio ACES Filmic lighting, blinking, posture sway, and automatic software `HoloAvatar` fallback |
+| 🧑‍🎤 **3D Interactive Avatar** | Articulated 3D head with studio ACES Filmic lighting, blinking, posture sway, and automatic software 2D fallback |
+| 🛸 **SI Desktop Pilot & Guide** | On-screen visual guide overlays (`circle`, `arrow`, `box`, step badges), Set-of-Mark UI element clicking, cursor-free background window control, `Esc x2` emergency stop, mouse-takeover pause, and Privacy Shield |
 | 👄 **Real Lip-Sync** | ~50 mouth shapes/sec combining audio formants **and** transcript phonemes (`/m,b,p/` closures, spreads, rounds) synced to actual audio playback delay |
-| 🔥 **Skill Store (3.7K+)** | Press **`Ctrl+Shift+S`** or ask by voice to browse, search (`SQLite FTS5`), and install 3,700+ viral & open-source skills (Job Hunter, Lead Finder, Git Dev Copilot, etc.) |
-| 🧩 **30 Modular Plugins** | Auto-discovered drop-in `.py` plugins covering productivity, PC optimization, networking, notes, tasks, focus timers, budget, Smart Learning, and Whiteboard |
-| 🎙️ **Wake Word & Manual Wake** | Local `"Hey Shavis"` wake detection (`openwakeword`) + instant **Wake Now** button, text-command auto-wake, and optional **Push-to-Talk (`Ctrl+Space`)** |
+| 🔥 **Skill Store (3.7K+)** | Press **`Ctrl+Shift+S`** or ask by voice to browse, search, and install 3,700+ viral & open-source skills (Job Hunter, Lead Finder, Git Dev Copilot, etc.) |
+| 🧩 **Modular Plugin Suite** | Productivity, PC optimization, networking, notes, tasks, focus timers, budget, **Smart Learning**, and **Interactive Whiteboard** with live background AI vision sync |
+| 🎙️ **Wake Word & Manual Wake** | Local `"Hey Shavis"` wake detection + instant **Wake Now** button, text-command auto-wake, and optional **Push-to-Talk (`Ctrl+Space`)** |
 | 🎛️ **Mic DSP & Calibration** | Real-time Mic Boost, Noise Gate, AGC, and High-Pass Filter studio (`Audio & Mic Studio`) for noisy rooms or low-gain webcam mics |
-| 📊 **Cross-Vendor Telemetry** | Live CPU, RAM, Network, **GPU %** (NVIDIA NVML + Windows PDH `\GPU Engine` for AMD/Intel/NVIDIA + AMD ADL) & **Temperature** (psutil / Thermal Zone / WMI / GPU temp) |
+| 📊 **Cross-Vendor Telemetry** | Live CPU, RAM, Network, **GPU %** (AMD / Intel / NVIDIA) & **Temperature** diagnostics |
 | 🖨️ **Voice Hardware Scanner** | Say *"scan this document"* or *"read what I just scanned"* — SHAVIS triggers WIA flatbed/dialog capture and reads/solves/summarizes pages just like webcam vision |
-| 👁️ **Screen, Webcam & Board** | Single-frame visual analysis (`screen`, `camera`, `whiteboard`, `scanner`, `last_scan`) piped directly into the Gemini Live session |
+| 👁️ **Screen, Webcam & Board** | Single-frame visual analysis (`screen`, `camera`, `whiteboard`, `learning`, `scanner`, `last_scan`) piped directly into the live session |
 | 🔗 **Resilient Continuity** | Rolling session context recovery + server `session_resumption` + `SlidingWindow` compression + proactive `go_away` reconnect + awake-state preservation |
 | ⚡ **Command Palette & Themes** | Spotlight launcher (**`Ctrl+K`**), Obsidian SI theme engine (**`Ctrl+T`**), top mode bar, and scrollable Plugin Manager (`Plugins (30)`) |
 | ↩️ **Undo & Real Confirmation** | Reversible file/settings `undo` stack + human-clicked HUD confirmation banner for irreversible power/Wi-Fi actions |
@@ -120,7 +121,7 @@ Who it is, what machine it runs on, what it can do and **what it cannot do** are
 
 The **limits** half is the important one: it knows its sight is a single frame on demand rather than a live feed, that it acts on this machine only, and that anything outside its tool list should be stated plainly instead of improvised.
 
-All prompt wording lives in `core/prompt.txt` with `{tokens}` the app fills in — so you can rewrite the personality without touching Python, and a stray brace in your own wording can't break startup.
+All assistant instructions and runtime capabilities stay cleanly separated from user settings, and prompt customization works without touching application source code.
 
 ### 🩹 Fixes
 * Answers were sometimes **logged and spoken twice** — the Live API re-sends the tail of a transcript across the several turn-completes a tool call produces. Now de-duplicated at both the chunk and the flush level.
@@ -249,13 +250,13 @@ It is held in memory only, deliberately: writing it to disk would make a fresh l
 | **LIV** | Holographic avatar · viseme lip-sync · facial acting · face-as-status · push-to-talk · self-echo guard · runtime self-knowledge & limits |
 | *shared* | The last five above also shipped to LIII, LIV and LV at the same time — moving up a SHAVIS never loses them |
 | **LV+** | Interrupt by voice · conversation history · plugin files: email · quiz mode · calendar · home assistant · 3D-printer |
-| **SI (`v2.1`)** | **3D Three.js Avatar** · **3.7K+ Skills Hub (`Ctrl+Shift+S`)** · **30 Plugins** · **Mic DSP Studio** · **AMD/Intel/NVIDIA Telemetry** · **Voice Scanner** · **Windows Installer (`SHAVIS-Setup-x64.exe`)** |
+| **SI (`v2.4`)** | **SI Desktop Pilot** · **Click-Through Visual Guide Overlay** · **Cursor-Free Background Control** · **Esc x2 Kill-Switch & Privacy Shield** · **Background Whiteboard & Smart Learning Sync** · **3D Avatar & 3.7K+ Skill Store** · **Windows Installer (`SHAVIS-Setup-x64.exe`)** |
 
 ---
 
 ## 🧩 SHAVIS Plugin Suite (30 Plugins)
 
-SHAVIS features an auto-discovering, modular plugin architecture in `plugins/`:
+SHAVIS features an auto-discovering, modular plugin suite:
 
 | Plugin | Trigger Examples | Description |
 | :--- | :--- | :--- |
@@ -333,71 +334,15 @@ python main.py
 
 ---
 
-## 🗂️ Project Structure
+## 🗂️ Installation & Usage Layout
 
 ```
 SHAVIS/
-├── main.py                   # Core loop — Gemini Live session, audio I/O, viseme extraction, tool dispatch
-├── ui.py                     # PyQt6 HUD — avatar canvas, waveform, log panel, settings drawer, camera feed
-├── setup.py                  # OS-aware installer (skips wrong-OS dependencies, checks your Python)
-├── .gitignore                # Keeps your API key, TLS key and memories out of the repository
-├── plugins/
-│   ├── quiz.py               # Interactive quiz — SHAVIS writes the questions, you answer on screen
-│   ├── document_review.py    # Contracts and policies in plain language, ordered by what matters
-│   ├── _google_core.py       # Shared OAuth for the Gmail/Calendar plugins (not a plugin itself)
-│   ├── _printer_core.py      # Shared printer connectivity (not a plugin itself)
-│   ├── _template.py          # Copy this to write a new plugin — one file, drop in, done
-│   └── ...                   # Drop-in skills (each self-describes via a PLUGIN dict + run())
-├── actions/                  # Bundled skills — each self-describes via a TOOL dict + handler
-│   ├── web_search.py         # Gemini + DDG parallel search (news, research, price, compare)
-│   ├── screen_processor.py   # Screen, webcam, whiteboard & WIA hardware scanner vision
-│   ├── background_monitor.py # User-configured topic watching — daily DDG check
-│   ├── proactive.py          # Proactive 2.0 — time/context/rotation-aware check-ins
-│   ├── reminder.py           # OS-native scheduled notifications
-│   ├── system_monitor.py     # Cross-vendor CPU / RAM / GPU / thermal telemetry (NVML / PDH / ADL / WMI)
-│   ├── computer_settings.py  # Volume, brightness, WiFi, power (per-OS)
-│   ├── computer_control.py   # Keyboard shortcuts, mouse, window management
-│   ├── open_app.py           # Application launcher (per-OS name map)
-│   ├── browser_control.py    # Web browser control
-│   ├── file_controller.py    # File system operations
-│   ├── file_processor.py     # Document reading and summarization
-│   ├── send_message.py       # Messaging integration
-│   ├── weather_report.py     # Live weather data
-│   ├── flight_finder.py      # Flight search
-│   ├── youtube_video.py      # YouTube playback control
-│   ├── game_updater.py       # Game update management (Steam / Epic)
-│   ├── code_helper.py        # Code review and generation
-│   ├── dev_agent.py          # Developer task agent
-│   └── desktop.py            # Desktop and taskbar control
-├── memory/
-│   ├── memory_manager.py     # Load/save long_term.json — sessions, monitors, identity
-│   ├── config_manager.py     # api_keys.json access — key, OS, name, voice, colour, toggles
-│   └── long_term.json        # Persistent store — created on first run
-├── core/
-│   ├── prompt.txt            # All prompt wording — {tokens} are filled from the live system at startup
-│   ├── avatar_viewer.html    # Three.js WebGL 3D avatar renderer with studio lighting & lip-sync
-│   ├── my avatar final.glb   # Articulated 3D avatar model
-│   ├── avatar.py             # Software 2D avatar fallback — lighting, pose, expression, mouth
-│   ├── avatar_mesh.py        # Head geometry — loads the face, generates skull/neck/rigs
-│   ├── face_model.obj        # 2D fallback face geometry (MediaPipe canonical model, Apache-2.0)
-│   ├── si_theme.py           # Shared obsidian-glass theme engine for HUD & plugin windows
-│   ├── skill_engine.py       # SQLite FTS5 skill search & installation engine
-│   ├── skills_hub_ui.py      # 3,700+ Skills Store UI overlay
-│   ├── mic_dsp.py            # Mic boost, noise gate, AGC, and high-pass DSP pipeline
-│   ├── viseme.py             # Transcript → mouth shapes, fused with the audio's timing
-│   ├── echo.py               # Tells your voice from the assistant's own echo; self-calibrating
-│   ├── hotkey.py             # Push-to-talk chord — global on Windows, windowed fallback elsewhere
-│   ├── undo.py               # One shared undo stack — actions register how to reverse themselves
-│   ├── confirm.py            # Irreversible-action gate — the token is issued by the UI, not the model
-│   ├── audio_devices.py      # Microphone / speaker list — filtered, measured, resolved by name
-│   ├── plugin_loader.py      # Plugin engine — discovery, validation, crash isolation
-│   ├── action_loader.py      # Bundled-action engine — the built-in twin of plugin_loader
-│   └── wake_word.py          # Local "Hey Shavis" detector — own thread, offline, opt-in
-├── skills/
-│   └── skills.db             # Bundled searchable skill library (3,700+ skills)
-└── config/
-    ├── api_keys.json         # API key, name, voice, colour, toggles — created on first launch (git-ignored)
-    └── certs/                # Self-signed TLS pair for the phone dashboard — generated locally (git-ignored)
+├── SHAVIS-Setup-x64.exe      # 1-Click Windows Installer (with OTA updates & uninstaller)
+├── SHAVIS.exe                # Standalone launcher
+├── setup.bat / setup.py      # Source environment installer
+├── start.bat                 # Launch SHAVIS HUD from source
+└── plugins/                  # Optional user extensions
 ```
 
 ---
@@ -406,19 +351,19 @@ SHAVIS/
 
 | Asset | Source | Licence |
 | --- | --- | --- |
-| `core/face_model.obj` | [MediaPipe](https://github.com/google-ai-edge/mediapipe) canonical face model — 468 vertices of measured human face geometry | Apache License 2.0 |
+| Canonical 2D fallback face geometry | [MediaPipe](https://github.com/google-ai-edge/mediapipe) canonical face model — 468 vertices of measured human face geometry | Apache License 2.0 |
 
 ---
 
 ## 🔒 Your Data
 
-Everything stays on your machine. There is no MARK server, no telemetry and no account.
+Everything stays local in your OS user-data directory (`%LOCALAPPDATA%\SHAVIS` on Windows). There is no SHAVIS tracking server, no telemetry, and no account.
 
 | What | Where | Notes |
 |---|---|---|
-| Gemini API key, plugin credentials | `config/api_keys.json` | **Plaintext.** Anyone with your user account can read it. Treat it like a password file. |
-| Dashboard TLS certificate + private key | `config/certs/` | Generated locally, self-signed, never leaves the machine. |
-| What the assistant remembers about you | `memory/long_term.json` | Delete the file to make it forget everything. |
+| API key & user settings | User data `config` folder | **Local plaintext.** Protected by OS user permissions and ignored by git. |
+| Dashboard TLS certificate + private key | User data `certs` folder | Generated locally, self-signed, never leaves the machine. |
+| Assistant memory | User data `memory` folder | Editable & inspectable anytime inside Memory Vault. |
 
 All three are listed in `.gitignore`, so a fork or a pull request cannot leak them by accident. **If you have already committed `config/api_keys.json` anywhere public, revoke that key** at [aistudio.google.com](https://aistudio.google.com/app/apikey) and generate a new one — removing the file in a later commit does not remove it from the history.
 

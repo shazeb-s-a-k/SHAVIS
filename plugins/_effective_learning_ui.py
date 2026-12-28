@@ -9,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+import uuid
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -16,7 +18,7 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 import fitz  # PyMuPDF
-from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QGraphicsDropShadowEffect, QGraphicsPathItem,
@@ -35,6 +37,7 @@ STATE_FILE = plugin_data("learning_state.json")
 
 class PremiumPDFCanvas(QGraphicsView):
     text_extracted = pyqtSignal(str)
+    ink_changed = pyqtSignal()
 
     def __init__(self, pal: dict[str, str], parent=None):
         super().__init__(parent)
@@ -96,6 +99,7 @@ class PremiumPDFCanvas(QGraphicsView):
         if self._ink_items:
             it = self._ink_items.pop()
             self.scene.removeItem(it)
+        self.ink_changed.emit()
         return True
 
     def clear_ink(self) -> None:
@@ -103,6 +107,7 @@ class PremiumPDFCanvas(QGraphicsView):
         for it in self._ink_items:
             self.scene.removeItem(it)
         self._ink_items.clear()
+        self.ink_changed.emit()
 
     def _build_ink_item(self, stroke: dict) -> QGraphicsPathItem:
         pts = stroke["points"]
@@ -249,6 +254,9 @@ class PremiumPDFCanvas(QGraphicsView):
                 self._ink_items.append(self._active_ink_item)
                 self._active_stroke = None
                 self._active_ink_item = None
+                self.ink_changed.emit()
+            elif self._tool_mode == "eraser":
+                self.ink_changed.emit()
             elif self._tool_mode == "select":
                 self.extract_text()
         super().mouseReleaseEvent(event)
@@ -283,7 +291,11 @@ class LearningDashboard(QMainWindow):
         self.current_selection = ""
         self.setStyleSheet(build_plugin_stylesheet(self._pal))
         self.scan_finished.connect(self.on_scan_finished)
+        self._snap_timer = QTimer(self)
+        self._snap_timer.setSingleShot(True)
+        self._snap_timer.timeout.connect(self.save_learning_snapshot)
         self.init_ui()
+        self.canvas.ink_changed.connect(self._schedule_learning_snapshot)
         apply_window_branding(self, QApplication.instance())
         animate_window_fade_in(self, 210)
 
@@ -657,6 +669,47 @@ class LearningDashboard(QMainWindow):
         if self.canvas.doc:
             self.page_lbl.setText(f"Page: {self.canvas.current_page + 1} / {len(self.canvas.doc)}")
             self.save_state()
+            self._schedule_learning_snapshot()
+
+    def _schedule_learning_snapshot(self):
+        if hasattr(self, "_snap_timer"):
+            self._snap_timer.start(350)
+
+    def save_learning_snapshot(self):
+        if not self.canvas or not self.canvas.pixmap_item:
+            return
+        try:
+            rect = self.canvas.pixmap_item.boundingRect()
+            if rect.isNull() or rect.width() < 10 or rect.height() < 10:
+                return
+            img = QImage(int(rect.width()), int(rect.height()), QImage.Format.Format_ARGB32)
+            img.fill(QColor(self._pal["BG"]))
+            painter = QPainter(img)
+            was_vis = bool(self.canvas.sel_rect_item and self.canvas.sel_rect_item.isVisible())
+            if self.canvas.sel_rect_item:
+                self.canvas.sel_rect_item.hide()
+            self.canvas.scene.render(painter, target=QRectF(img.rect()), source=rect)
+            if was_vis and self.canvas.sel_rect_item:
+                self.canvas.sel_rect_item.show()
+            painter.end()
+            snap_path = STATE_FILE.with_name("learning_snapshot.jpg")
+            tmp_path = STATE_FILE.with_name("learning_snapshot.tmp.jpg")
+            img.save(str(tmp_path), "JPG", 92)
+            try:
+                os.replace(tmp_path, snap_path)
+            except Exception:
+                img.save(str(snap_path), "JPG", 92)
+        except Exception:
+            pass
+
+    def _write_ui_bridge(self, payload: dict):
+        try:
+            bridge_file = STATE_FILE.with_name("ui_bridge.json")
+            tmp_file = STATE_FILE.with_name("ui_bridge.tmp.json")
+            tmp_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            os.replace(tmp_file, bridge_file)
+        except Exception:
+            pass
 
     def remove_current_page(self):
         if not self.canvas.doc:
@@ -706,7 +759,15 @@ class LearningDashboard(QMainWindow):
             data = json.loads(STATE_FILE.read_text(encoding="utf-8")) if STATE_FILE.exists() else {}
             data["pending"] = True
             data["selection"] = self.current_selection
+            data["page"] = (self.canvas.current_page + 1) if self.canvas.doc else 0
             STATE_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            self._write_ui_bridge({
+                "id": uuid.uuid4().hex[:10],
+                "type": "learning_text",
+                "text": self.current_selection,
+                "book_name": data.get("book_name", ""),
+                "ts": time.time(),
+            })
             QApplication.clipboard().setText(self.current_selection)
             self.analytics.append("[SYNC] Target text synced to SHAVIS SI! Ask SHAVIS to explain it.")
         except Exception as e:
@@ -740,6 +801,13 @@ class LearningDashboard(QMainWindow):
 
             save_path = os.path.join(tempfile.gettempdir(), "shavis_visual_extract.jpg")
             img.save(save_path, "JPEG", quality=100)
+            self.save_learning_snapshot()
+            self._write_ui_bridge({
+                "id": uuid.uuid4().hex[:10],
+                "type": "learning_image",
+                "path": save_path,
+                "ts": time.time(),
+            })
             QApplication.clipboard().setText(f"[ATTACH_FILE] {save_path}")
             self.analytics.append("[SYNC] Annotated formula/page image attached to SHAVIS SI File Drop!")
         except Exception as e:

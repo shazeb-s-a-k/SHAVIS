@@ -36,7 +36,7 @@ except ImportError:
     _PIL = False
 
 
-from core.paths import api_keys_file, data_dir
+from core.paths import api_keys_file, data_dir, plugin_data
 
 
 def _base_dir() -> Path:
@@ -206,21 +206,37 @@ def _capture_camera() -> tuple[bytes, str]:
 
 
 def _capture_whiteboard() -> tuple[bytes, str]:
-    """Load the latest whiteboard snapshot directly from disk."""
-    import io
-    wb_file = _BASE / "plugins" / "whiteboard_snapshot.jpg"
-    if not wb_file.exists():
-        if _PIL:
-            import PIL.Image
-            img = PIL.Image.new('RGB', (100, 100), color=(10, 15, 20))
-            buf = io.BytesIO()
-            img.save(buf, format="JPEG", quality=85)
-            return buf.getvalue(), "image/jpeg"
-        return b"", "image/jpeg"
-    try:
-        return wb_file.read_bytes(), "image/jpeg"
-    except Exception:
-        return b"", "image/jpeg"
+    """Load the latest live whiteboard snapshot from canonical plugin_data or legacy locations."""
+    candidates = [
+        plugin_data("whiteboard_snapshot.jpg"),
+        _BASE / "plugins" / "whiteboard_snapshot.jpg",
+        _BASE / "plugins_data" / "whiteboard_snapshot.jpg",
+        Path(__file__).resolve().parent.parent / "plugins" / "whiteboard_snapshot.jpg",
+    ]
+    existing = [p for p in candidates if p.is_file() and p.stat().st_size > 200]
+    if not existing:
+        raise RuntimeError(
+            "No live whiteboard snapshot found yet. Open Interactive Whiteboard and draw or write on it first."
+        )
+    newest = max(existing, key=lambda p: p.stat().st_mtime)
+    raw = newest.read_bytes()
+    return _compress(raw, "JPEG", max_w=1600, max_h=1200, quality=90)
+
+
+def _capture_learning() -> tuple[bytes, str]:
+    """Load the latest Smart Learning Studio annotated page / formula snapshot."""
+    candidates = [
+        plugin_data("learning_snapshot.jpg"),
+        Path(tempfile.gettempdir()) / "shavis_visual_extract.jpg",
+    ]
+    existing = [p for p in candidates if p.is_file() and p.stat().st_size > 200]
+    if not existing:
+        raise RuntimeError(
+            "No Smart Learning page or formula image found yet. Load a PDF or scan a page in Smart Learning first."
+        )
+    newest = max(existing, key=lambda p: p.stat().st_mtime)
+    raw = newest.read_bytes()
+    return _compress(raw, "JPEG", max_w=1600, max_h=1200, quality=90)
 
 
 def _capture_scanner(use_cached: bool = False) -> tuple[bytes, str]:
