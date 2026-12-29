@@ -2711,12 +2711,17 @@ class ShavisLive:
                     self._reconnect_preserve_awake = False
                     self._never_sleep = get_never_sleep_enabled()
                     if self._wake_enabled and not preserve_awake and not self._never_sleep:
-                        self._ensure_wake_detector()
-                        self._awake = False
-                        self.ui.set_state("SLEEPING")
-                        phrase = (self._wake_detector.status().get("active_phrase")
-                                  if self._wake_detector else "Hey Shavis")
-                        self.ui.write_log(f"SYS: SHAVIS online — sleeping. Say '{phrase}' to wake me.")
+                        ok_wake = self._ensure_wake_detector()
+                        if ok_wake:
+                            self._awake = False
+                            self.ui.set_state("SLEEPING")
+                            phrase = (self._wake_detector.status().get("active_phrase")
+                                      if self._wake_detector else "Hey Shavis")
+                            self.ui.write_log(f"SYS: SHAVIS online — sleeping. Say '{phrase}' to wake me.")
+                        else:
+                            self._awake = True
+                            self.ui.set_state("LISTENING")
+                            self.ui.write_log("SYS: SHAVIS online (awake — wake detector unavailable, use WAKE Settings or type).")
                     else:
                         if self._wake_enabled:
                             self._ensure_wake_detector()

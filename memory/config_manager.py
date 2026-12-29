@@ -106,7 +106,7 @@ def save_voice(voice_name: str) -> None:
 
 
 DEFAULT_WAKE_THRESHOLD = 0.35
-WAKE_MODEL_CHOICES = ("auto", "hey_shavis", "hey_shavis_v2", "custom")
+WAKE_MODEL_CHOICES = ("auto", "hey_shavis", "hey_shavis_v8", "hey_shavis_v3", "hey_shavis_v2", "custom")
 
 
 def _normalize_wake_config(

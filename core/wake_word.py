@@ -6,9 +6,9 @@ Design goals:
     start()/install helpers, never at module load.
   • ZERO latency on the audio path — the microphone callback only does a cheap
     queue push (feed()); inference runs in its own background thread.
-  • Pure SHAVIS wake hierarchy — prefers a newly trained main `hey_shavis_v3.onnx`
-    when present and falls back seamlessly to current `hey_shavis_v2.onnx` /
-    `hey_shavis.onnx` (or a user-selected custom `.onnx`).
+  • Pure SHAVIS wake hierarchy — prefers newly trained frontline `hey_shavis_v8.onnx`,
+    with `hey_shavis_v3.onnx` as Fallback 1 and `hey_shavis_v2.onnx` as Fallback 2
+    (or a user-selected custom `.onnx`).
 """
 from __future__ import annotations
 
@@ -23,8 +23,10 @@ from typing import Callable
 from core.paths import app_dir, data, is_compiled, pip_install_argv, resource
 
 CUSTOM_WAKE_WORD = "Hey Shavis"
-WAKE_MODEL_PRIMARY_NAME = "hey_shavis_v3.onnx"
-WAKE_MODEL_FALLBACK_NAME = "hey_shavis_v2.onnx"
+WAKE_MODEL_PRIMARY_NAME = "hey_shavis_v8.onnx"
+WAKE_MODEL_FALLBACK1_NAME = "hey_shavis_v3.onnx"
+WAKE_MODEL_FALLBACK2_NAME = "hey_shavis_v2.onnx"
+WAKE_MODEL_FALLBACK_NAME = WAKE_MODEL_FALLBACK1_NAME  # backwards-compatible alias
 
 # Default 0.35 (down from 0.50) balances sensitivity & low false triggers; tunable in Wake Settings.
 DEFAULT_THRESHOLD = 0.35
@@ -46,12 +48,18 @@ def _candidate_shavis_models(custom_path: str = "") -> list[Path]:
     cands: list[Path] = []
     if custom_path:
         cp = Path(custom_path).expanduser()
-        if cp.is_file():
+        if cp.is_file() and cp.stat().st_size > 1024:
             cands.append(cp)
     for base in (data("models"), resource("models")):
-        for fname in (WAKE_MODEL_PRIMARY_NAME, "hey_shavis.onnx", WAKE_MODEL_FALLBACK_NAME):
+        for fname in (
+            WAKE_MODEL_PRIMARY_NAME,
+            WAKE_MODEL_FALLBACK1_NAME,
+            WAKE_MODEL_FALLBACK2_NAME,
+            "hey_shavis.onnx",
+            "hey_sakvis.onnx",
+        ):
             p = base / fname
-            if p.is_file() and p not in cands:
+            if p.is_file() and p.stat().st_size > 1024 and p not in cands:
                 cands.append(p)
     return cands
 
@@ -60,7 +68,7 @@ def _resolve_custom_path(custom_path: str = "") -> Path:
     cands = _candidate_shavis_models(custom_path)
     if cands:
         return cands[0]
-    return resource("models", WAKE_MODEL_FALLBACK_NAME)
+    return resource("models", WAKE_MODEL_PRIMARY_NAME)
 
 
 CUSTOM_WAKE_MODEL_PATH = _resolve_custom_path()
@@ -72,7 +80,10 @@ def _phrase_for_model(model_id_or_path: str) -> str:
         return "Hey Shavis"
     if "sakvis" in low:
         return "Hey Sakvis"
-    cleaned = low.replace("_v3", "").replace("_v2", "").replace("_v1", "").replace("_", " ").strip()
+    cleaned = low
+    for suffix in ("_v8", "_v7", "_v6", "_v5", "_v4", "_v3", "_v2", "_v1"):
+        cleaned = cleaned.replace(suffix, "")
+    cleaned = cleaned.replace("_", " ").strip()
     return cleaned.title() if cleaned else CUSTOM_WAKE_WORD
 
 
@@ -87,10 +98,14 @@ def _oww_search_dirs() -> list[Path]:
     except Exception:
         pass
     for base in (
+        resource("openwakeword", "resources", "models"),
         app_dir() / "openwakeword" / "resources" / "models",
+        app_dir() / "_internal" / "openwakeword" / "resources" / "models",
         app_dir() / "dist" / "SHAVIS" / "openwakeword" / "resources" / "models",
         data("models"),
         resource("models"),
+        app_dir() / "models",
+        app_dir() / "_internal" / "models",
     ):
         if base.is_dir() and base not in dirs:
             dirs.append(base)
@@ -141,39 +156,55 @@ def _has_oww_base_features() -> bool:
 def resolve_wake_models(model_choice: str = "auto", custom_path: str = "") -> tuple[list[str], str, str]:
     """Return (list_of_model_args_for_oww, display_phrase, model_label)."""
     choice = (model_choice or "auto").strip().lower()
-    if choice not in ("auto", "custom", "hey_shavis", "hey_shavis_v2"):
+    if choice not in ("auto", "custom", "hey_shavis", "hey_shavis_v8", "hey_shavis_v3", "hey_shavis_v2"):
         choice = "auto"
 
     if choice == "custom" and custom_path:
         cp = Path(custom_path).expanduser()
-        if cp.is_file():
+        if cp.is_file() and cp.stat().st_size > 1024:
             return [str(cp)], _phrase_for_model(str(cp)), cp.name
 
-    v3 = _find_model_file(WAKE_MODEL_PRIMARY_NAME)
-    v2 = _find_model_file(WAKE_MODEL_FALLBACK_NAME)
+    v8 = _find_model_file(WAKE_MODEL_PRIMARY_NAME)
+    v3 = _find_model_file(WAKE_MODEL_FALLBACK1_NAME)
+    v2 = _find_model_file(WAKE_MODEL_FALLBACK2_NAME)
     base = _find_model_file("hey_shavis.onnx")
+    sak = _find_model_file("hey_sakvis.onnx")
 
-    if choice == "hey_shavis":
-        primary = v3 or base or v2
+    if choice in ("hey_shavis", "hey_shavis_v8"):
+        primary = v8 or v3 or v2 or base or sak
         if primary is not None:
-            return [str(primary)], CUSTOM_WAKE_WORD, f"{primary.name} (Main)"
+            return [str(primary)], _phrase_for_model(primary.name), f"{primary.name} (Frontline)"
+
+    if choice == "hey_shavis_v3":
+        fb1 = v3 or v8 or v2 or base or sak
+        if fb1 is not None:
+            return [str(fb1)], _phrase_for_model(fb1.name), f"{fb1.name} (Fallback 1)"
 
     if choice == "hey_shavis_v2":
-        fb = v2 or base or v3
-        if fb is not None:
-            return [str(fb)], CUSTOM_WAKE_WORD, f"{fb.name} (Fallback)"
+        fb2 = v2 or v3 or v8 or base or sak
+        if fb2 is not None:
+            return [str(fb2)], _phrase_for_model(fb2.name), f"{fb2.name} (Fallback 2)"
 
-    # Auto mode: run Main (hey_shavis_v3.onnx) + Fallback (hey_shavis_v2.onnx) together
-    if v3 is not None and v2 is not None:
-        return [str(v3), str(v2)], CUSTOM_WAKE_WORD, f"{v3.name} (Main) + {v2.name} (Fallback)"
+    # Auto mode: Frontline (v8) -> Fallback 1 (v3) -> Fallback 2 (v2)
+    ordered = [m for m in (v8, v3, v2) if m is not None]
+    if not ordered:
+        ordered = [m for m in (base, sak) if m is not None]
+    if len(ordered) >= 2:
+        parts = []
+        for idx, m in enumerate(ordered):
+            role = "Frontline" if idx == 0 else f"Fallback {idx}"
+            parts.append(f"{m.name} ({role})")
+        return [str(m) for m in ordered], CUSTOM_WAKE_WORD, " + ".join(parts)
+    if len(ordered) == 1:
+        p = ordered[0]
+        return [str(p)], _phrase_for_model(p.name), f"{p.name} (Frontline)"
 
     cands = _candidate_shavis_models(custom_path if choice == "custom" else "")
     if cands:
         p = cands[0]
-        role = "Main" if p.name == WAKE_MODEL_PRIMARY_NAME else "Fallback"
-        return [str(p)], _phrase_for_model(str(p)), f"{p.name} ({role})"
+        return [str(p)], _phrase_for_model(str(p)), f"{p.name} (Frontline)"
 
-    default_path = resource("models", WAKE_MODEL_FALLBACK_NAME)
+    default_path = resource("models", WAKE_MODEL_PRIMARY_NAME)
     return [str(default_path)], CUSTOM_WAKE_WORD, default_path.name
 
 
@@ -185,20 +216,31 @@ def resolve_wake_model(model_choice: str = "auto", custom_path: str = "") -> tup
 
 def list_available_wake_models() -> list[dict]:
     """Enumerate available SHAVIS wake models for the UI selector."""
-    has_v3 = _find_model_file(WAKE_MODEL_PRIMARY_NAME) is not None
-    fb_file = _find_model_file(WAKE_MODEL_FALLBACK_NAME)
-    if has_v3 and fb_file is not None:
-        auto_desc = f"Auto (Main: {WAKE_MODEL_PRIMARY_NAME} + Fallback: {fb_file.name})"
-    elif has_v3:
-        auto_desc = f"Auto (Main: {WAKE_MODEL_PRIMARY_NAME})"
+    has_v8 = _find_model_file(WAKE_MODEL_PRIMARY_NAME) is not None
+    has_v3 = _find_model_file(WAKE_MODEL_FALLBACK1_NAME) is not None
+    has_v2 = _find_model_file(WAKE_MODEL_FALLBACK2_NAME) is not None
+    tier_names = [
+        lbl for ok, lbl in (
+            (has_v8, WAKE_MODEL_PRIMARY_NAME),
+            (has_v3, WAKE_MODEL_FALLBACK1_NAME),
+            (has_v2, WAKE_MODEL_FALLBACK2_NAME),
+        ) if ok
+    ]
+    if len(tier_names) >= 2:
+        roles = [f"{n} ({'Frontline' if i == 0 else f'FB{i}'})" for i, n in enumerate(tier_names)]
+        auto_desc = f"Auto ({' → '.join(roles)})"
+    elif tier_names:
+        auto_desc = f"Auto (Main: {tier_names[0]})"
     else:
-        auto_desc = f"Auto (Hey Shavis: {WAKE_MODEL_FALLBACK_NAME})"
+        auto_desc = f"Auto (Hey Shavis: {WAKE_MODEL_PRIMARY_NAME})"
 
     items: list[dict] = [{"id": "auto", "label": auto_desc}]
+    if has_v8:
+        items.append({"id": "hey_shavis", "label": f"Frontline Only ({WAKE_MODEL_PRIMARY_NAME})"})
     if has_v3:
-        items.append({"id": "hey_shavis", "label": f"Main Only ({WAKE_MODEL_PRIMARY_NAME})"})
-    if fb_file is not None:
-        items.append({"id": "hey_shavis_v2", "label": f"Previous / Fallback Only ({fb_file.name})"})
+        items.append({"id": "hey_shavis_v3", "label": f"Fallback 1 Only ({WAKE_MODEL_FALLBACK1_NAME})"})
+    if has_v2:
+        items.append({"id": "hey_shavis_v2", "label": f"Fallback 2 Only ({WAKE_MODEL_FALLBACK2_NAME})"})
     items.append({"id": "custom", "label": "Custom .onnx Wake Model..."})
     return items
 
@@ -240,9 +282,16 @@ def install_and_download(logger: Callable[[str], None] = print,
         _tell("Wake word: downloading OpenWakeWord feature models…")
         try:
             import openwakeword.utils as _u
-            _u.download_models([])
+            if not _has_oww_base_features():
+                try:
+                    _u.download_models([])
+                except Exception:
+                    target_dir = data("models")
+                    target_dir.mkdir(parents=True, exist_ok=True)
+                    _u.download_models(["hey_jarvis_v0.1"], target_directory=str(target_dir))
         except Exception as e:
-            return False, f"model download failed: {e}"
+            if not _has_oww_base_features():
+                return False, f"model download failed: {e}"
 
         if not is_ready():
             return False, "installed, but the Hey Shavis wake model could not be loaded."
@@ -341,6 +390,8 @@ class WakeWordDetector:
         self._last_detect_ts = 0.0
         self._last_error = ""
         self._reset_requested = False
+        self._model_baselines: dict[str, float] = {}
+        self._uncalibrated_models: set[str] = set()
         self._stat_lock = threading.Lock()
 
     def start(self) -> bool:
@@ -354,20 +405,94 @@ class WakeWordDetector:
             model_paths, phrase, label = resolve_wake_models(
                 self._model_choice, self._custom_model_path
             )
-            oww_kwargs: dict = {"wakeword_models": model_paths, "inference_framework": "onnx"}
+            valid_paths = [p for p in model_paths if Path(p).is_file() and Path(p).stat().st_size > 1024]
+            if not valid_paths:
+                cands = _candidate_shavis_models()
+                valid_paths = [str(p) for p in cands]
+                if valid_paths:
+                    label = " + ".join(Path(p).name for p in valid_paths)
+
+            if not valid_paths:
+                raise FileNotFoundError(
+                    f"No valid Hey Shavis .onnx model found (checked {model_paths})."
+                )
+
             mel_path, emb_path = _resolve_oww_feature_paths()
-            if mel_path:
-                oww_kwargs["melspec_model_path"] = mel_path
-            if emb_path:
-                oww_kwargs["embedding_model_path"] = emb_path
-            self._model = Model(**oww_kwargs)
+            if not mel_path or not emb_path:
+                # Ensure base ONNX feature extractors are present cleanly
+                if not _has_oww_base_features():
+                    install_and_download(logger=self._logger, notify=self._notify)
+                    mel_path, emb_path = _resolve_oww_feature_paths()
+
+            def _build_oww(paths_to_load: list[str]):
+                kw: dict = {"wakeword_models": paths_to_load, "inference_framework": "onnx"}
+                if mel_path:
+                    kw["melspec_model_path"] = mel_path
+                if emb_path:
+                    kw["embedding_model_path"] = emb_path
+                return Model(**kw)
+
+            last_err: Exception | None = None
+            loaded_paths: list[str] = []
+            try:
+                self._model = _build_oww(valid_paths)
+                loaded_paths = valid_paths
+            except Exception as batch_err:
+                last_err = batch_err
+                # Isolate any single broken/corrupted .onnx so remaining fallback tiers still work
+                for cand in valid_paths + [str(c) for c in _candidate_shavis_models() if str(c) not in valid_paths]:
+                    try:
+                        _probe = _build_oww([cand])
+                        loaded_paths.append(cand)
+                        if len(loaded_paths) == 1:
+                            self._model = _probe
+                    except Exception as sub_err:
+                        last_err = sub_err
+                        self._logger(f"Wake word: skipped broken model {Path(cand).name} — {sub_err}")
+                if not loaded_paths:
+                    raise last_err
+                if len(loaded_paths) > 1:
+                    self._model = _build_oww(loaded_paths)
+                label = " + ".join(Path(p).name for p in loaded_paths)
+                phrase = _phrase_for_model(loaded_paths[0])
+
             self._active_phrase = phrase
             self._active_model_label = label
             ACTIVE_WAKE_WORD = phrase
+
+            # Probe 16 frames of digital silence to detect uncalibrated high-baseline models
+            # (e.g., models exported without ACAV100M negatives that idle around 0.4+ on silence)
+            self._model_baselines = {}
+            self._uncalibrated_models = set()
+            try:
+                import numpy as _np
+                _z = _np.zeros(FRAME_SAMPLES, dtype=_np.int16)
+                _last_sc = {}
+                for _ in range(16):
+                    _last_sc = self._model.predict(_z)
+                self._model.reset()
+                if isinstance(_last_sc, dict):
+                    for mk, mv in _last_sc.items():
+                        base_v = float(mv)
+                        self._model_baselines[mk] = base_v
+                        if base_v >= 0.15:
+                            self._uncalibrated_models.add(mk)
+                    if self._uncalibrated_models:
+                        bad_desc = ", ".join(
+                            f"{k} (silence={self._model_baselines[k]:.2f})"
+                            for k in sorted(self._uncalibrated_models)
+                        )
+                        self._logger(
+                            f"Wake word: high resting bias on {bad_desc} — applying baseline normalization"
+                            f"{' and deferring active triggers to fallback tiers' if len(self._uncalibrated_models) < len(self._model_baselines) else ''}."
+                        )
+            except Exception:
+                self._model_baselines = {}
+                self._uncalibrated_models = set()
         except Exception as e:
             self._last_error = str(e)
             self._logger(f"Wake word: could not load model — {e}")
-            self._notify("Wake word unavailable — use WAKE NOW button or check Wake Settings.")
+            self._notify(f"Wake word unavailable ({e}) — use WAKE NOW button or check Wake Settings.")
             self._model = None
             return False
 
@@ -510,10 +635,24 @@ class WakeWordDetector:
                     if isinstance(scores, dict) and scores:
                         match_word = self._active_phrase.split()[-1].lower()
                         for k, v in scores.items():
-                            if match_word in k.lower():
-                                score = max(score, float(v))
+                            raw_v = float(v)
+                            if k in self._uncalibrated_models:
+                                base_v = self._model_baselines.get(k, 0.0)
+                                eff_v = max(0.0, (raw_v - base_v) / max(0.05, 1.0 - base_v))
+                                # When healthy calibrated fallback tiers exist, require strong surge above baseline
+                                if len(self._uncalibrated_models) < len(self._model_baselines) and raw_v < 0.78:
+                                    eff_v = min(eff_v, 0.28)
+                            else:
+                                eff_v = raw_v
+                            kl = k.lower()
+                            if match_word in kl or "shavis" in kl or "sakvis" in kl:
+                                score = max(score, eff_v)
                         if score == 0.0:
-                            score = max(float(v) for v in scores.values())
+                            score = max(
+                                max(0.0, (float(v) - self._model_baselines.get(k, 0.0)) / max(0.05, 1.0 - self._model_baselines.get(k, 0.0)))
+                                if k in self._uncalibrated_models else float(v)
+                                for k, v in scores.items()
+                            )
 
                     with self._stat_lock:
                         self._frames += 1
